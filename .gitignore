@@ -1,0 +1,23 @@
+# Model weights — tens of GB, fetched from Hugging Face (see bind-models.md)
+models/
+
+# Prebuilt llama.cpp binaries — downloaded per platform from llama.cpp releases
+llama-cpp-bin/
+
+# Benchmark output and server logs (generated per run)
+llm_bench_results/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+
+# Screenshots / scratch
+*.png

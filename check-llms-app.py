@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import os
+import signal
+import time
+from pathlib import Path
+
+import streamlit as st
+
+from llm_bench.analysis import assign_color, reasoning_share
+from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
+from llm_bench.plotting import make_figure
+from llm_bench.servers import (
+    ManagedModelSpec,
+    discover_gguf_models,
+    discover_ollama_models,
+    find_llama_server,
+    stop_all_servers,
+)
+
+st.set_page_config(page_title="Check LLMs", layout="wide")
+
+MODELS_DIR = Path("models")
+LLAMA_BIN_ROOT = Path("llama-cpp-bin")
+DEFAULT_PROMPT = "Write a detailed short story about a lighthouse keeper."
+
+if "results" not in st.session_state:
+    st.session_state.results = {}
+if "model_colors" not in st.session_state:
+    st.session_state.model_colors = {}
+if "_last_render" not in st.session_state:
+    st.session_state._last_render = 0.0
+
+
+@st.cache_data(ttl=30)
+def _discover():
+    return (
+        [str(p) for p in discover_gguf_models(MODELS_DIR)],
+        discover_ollama_models(),
+        str(find_llama_server(LLAMA_BIN_ROOT) or ""),
+    )
+
+
+gguf_paths, ollama_tags, llama_binary = _discover()
+
+with st.sidebar:
+    st.header("Models to benchmark")
+    st.caption("Each model is started, benchmarked alone, then shut down — so none share the GPU.")
+
+    chosen_gguf = st.multiselect(
+        f"GGUF files in {MODELS_DIR}/ (llama.cpp)",
+        options=gguf_paths,
+        format_func=lambda p: f"{Path(p).name}  ({Path(p).stat().st_size / 1e9:.1f} GB)",
+        help="Served by llama-server, started and stopped for you.",
+    )
+    if gguf_paths and not llama_binary:
+        st.warning(f"No llama-server binary under {LLAMA_BIN_ROOT}/ — GGUF models can't be served.")
+
+    chosen_ollama = st.multiselect(
+        "Ollama models",
+        options=ollama_tags,
+        help="Served by the running Ollama daemon; other models are evicted first, and this one is unloaded afterwards.",
+    )
+    if not ollama_tags:
+        st.caption("Ollama daemon not reachable on :11434.")
+
+    if st.button("Rescan"):
+        _discover.clear()
+        st.rerun()
+
+    st.divider()
+    prompt = st.text_area("Prompt", value=DEFAULT_PROMPT)
+    duration_s = st.slider("Duration per model (s)", 5, 300, 30)
+    poll_interval_s = st.slider("GPU poll interval (s)", 0.2, 5.0, 1.0)
+    with st.expander("llama.cpp server options"):
+        ngl = st.number_input("GPU layers (-ngl)", value=999, min_value=0, help="999 = offload everything.")
+        ctx = st.number_input("Context size (-c)", value=8192, min_value=512, step=512)
+    clear_timeout_s = st.slider(
+        "Max wait for GPU memory to clear (s)", 5, 180, 60,
+        help="After each model shuts down, wait for GPU memory to fall back to its pre-run baseline.",
+    )
+
+    st.divider()
+    if st.button("Stop app", type="secondary"):
+        stop_all_servers()  # never strand a server holding VRAM
+        st.warning("Stopping app...")
+        os.kill(os.getpid(), signal.SIGTERM)
+
+specs = [
+    ManagedModelSpec(name=Path(p).stem, kind="llamacpp", ref=p, ngl=int(ngl), ctx=int(ctx))
+    for p in chosen_gguf
+] + [
+    ManagedModelSpec(name=tag, kind="ollama", ref=tag) for tag in chosen_ollama
+]
+for spec in specs:
+    assign_color(st.session_state.model_colors, spec.name)
+
+st.title("Check LLMs — GPU & Throughput Benchmark")
+st.caption(
+    "Starts one model at a time, benchmarks it with the GPU to itself, then shuts it down. "
+    "See bind-models.md for backend details."
+)
+
+if specs:
+    st.write("**Queued:** " + " · ".join(f"`{s.name}`" for s in specs))
+
+run_clicked = st.button("Run benchmark", type="primary", disabled=not specs)
+
+chart_placeholder = st.empty()
+status_placeholder = st.empty()
+
+if run_clicked:
+    st.session_state.results = {}
+    st.session_state._last_render = 0.0
+
+    def on_status(message: str) -> None:
+        status_placeholder.info(message)
+
+    def on_token_update(name: str, result: BenchmarkResult) -> None:
+        now = time.monotonic()
+        if now - st.session_state._last_render < 0.5:
+            return
+        st.session_state._last_render = now
+        st.session_state.results[name] = result
+        chart_placeholder.plotly_chart(
+            make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+        )
+
+    try:
+        results = run_managed_suite(
+            specs,
+            duration_s=duration_s,
+            poll_interval_s=poll_interval_s,
+            clear_timeout_s=clear_timeout_s,
+            llama_binary=Path(llama_binary) if llama_binary else None,
+            log_dir=RESULTS_DIR,
+            prompt=prompt,
+            on_token_update=on_token_update,
+            on_status=on_status,
+        )
+    finally:
+        stop_all_servers()
+
+    for r in results:
+        st.session_state.results[r.model_name] = r
+        if r.error:
+            st.error(f"**{r.model_name}** failed: {r.error}")
+
+    for r in results:
+        share = reasoning_share(r.token_events)
+        if share >= 0.99:
+            st.warning(
+                f"**{r.model_name}**: every streamed token was *reasoning* — it thought for the whole "
+                f"{duration_s}s window and never reached its answer. That tok/s is thinking throughput; "
+                f"raise the duration to also capture answer tokens."
+            )
+        elif share > 0:
+            st.caption(f"{r.model_name}: {share:.0%} of streamed tokens were reasoning tokens.")
+
+    if not any(r.error for r in results):
+        status_placeholder.success(f"Done. Results saved under {RESULTS_DIR}/")
+    chart_placeholder.plotly_chart(
+        make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+    )
+elif st.session_state.results:
+    chart_placeholder.plotly_chart(
+        make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+    )

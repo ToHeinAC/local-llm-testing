@@ -14,6 +14,12 @@ from .models import ModelConfig
 RESULTS_DIR = Path("llm_bench_results")
 
 
+def _safe_filename(model_name: str) -> str:
+    """Ollama tags can be namespaced ("LiquidAI/lfm2.5-1.2b-instruct:latest"),
+    which would otherwise write into a subdirectory that doesn't exist."""
+    return model_name.replace("/", "_").replace("\\", "_").strip(". ") or "model"
+
+
 @dataclass
 class BenchmarkResult:
     model_name: str
@@ -25,8 +31,8 @@ class BenchmarkResult:
     served_model: str | None = None
 
     def save(self, results_dir: Path = RESULTS_DIR) -> Path:
-        results_dir.mkdir(exist_ok=True)
-        path = results_dir / f"{self.model_name}_{int(self.started_at)}.json"
+        results_dir.mkdir(parents=True, exist_ok=True)
+        path = results_dir / f"{_safe_filename(self.model_name)}_{int(self.started_at)}.json"
         path.write_text(json.dumps(asdict(self), indent=2))
         return path
 

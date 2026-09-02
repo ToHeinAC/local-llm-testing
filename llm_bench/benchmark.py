@@ -29,6 +29,7 @@ class BenchmarkResult:
     token_events: list[dict] = field(default_factory=list)
     error: str | None = None
     served_model: str | None = None
+    gpu_cleanup_warning: str | None = None
 
     def save(self, results_dir: Path = RESULTS_DIR) -> Path:
         results_dir.mkdir(parents=True, exist_ok=True)
@@ -37,16 +38,43 @@ class BenchmarkResult:
         return path
 
 
-def _total_gpu_mem_used_gb() -> float:
-    return sum(g["mem_used_gb"] for g in query_gpus() if g["mem_used_gb"] is not None)
+def _gpu_mem_used_gb() -> dict[int, float]:
+    """Memory in use per GPU. Empty when nvidia-smi can't be read, so callers
+    treat GPU memory as unknowable rather than as zero."""
+    try:
+        gpus = query_gpus()
+    except Exception:  # noqa: BLE001 - a transient nvidia-smi failure must not abort a suite
+        return {}
+    return {g["gpu_index"]: g["mem_used_gb"] for g in gpus if g["mem_used_gb"] is not None}
 
 
-def _wait_for_gpu_memory_baseline(baseline_gb: float, timeout_s: float = 30.0, margin_gb: float = 1.0) -> None:
+def _wait_for_gpu_memory_baseline(
+    baseline: dict[int, float],
+    timeout_s: float = 30.0,
+    margin_gb: float = 0.5,
+) -> tuple[bool, dict[int, float]]:
+    """Waits until *every* GPU is back within margin_gb of its pre-run memory
+    use — checking per GPU, since one card freeing more than another still
+    holds hides a small model that never unloaded.
+
+    Returns (cleared, last reading) so the caller can report a GPU that never
+    freed instead of silently benchmarking the next model on top of it."""
     start = time.monotonic()
-    while time.monotonic() - start < timeout_s:
-        if _total_gpu_mem_used_gb() <= baseline_gb + margin_gb:
-            return
+    while True:
+        used = _gpu_mem_used_gb()
+        if not used or all(used.get(i, base) <= base + margin_gb for i, base in baseline.items()):
+            return True, used
+        if time.monotonic() - start >= timeout_s:
+            return False, used
         time.sleep(1.0)
+
+
+def _cleanup_warning(used: dict[int, float], baseline: dict[int, float], timeout_s: float) -> str:
+    held = sum(used.values()) - sum(baseline.values())
+    return (
+        f"GPU still holding {held:.1f} GB above baseline after {timeout_s:.0f}s — "
+        f"the next model shares memory with it"
+    )
 
 
 def run_benchmark(
@@ -95,12 +123,16 @@ def run_managed_suite(
     """Starts each model's server, benchmarks it alone, then shuts it down
     before the next one — so no model ever shares the GPU with another and
     throughput/memory figures are comparable."""
-    from .servers import managed_endpoint  # local import keeps servers optional
+    from .servers import managed_endpoint, ollama_unload_all  # local import keeps servers optional
 
     results = []
-    baseline_gb = _total_gpu_mem_used_gb()
+    # A model left resident by an earlier run (Ollama keeps one loaded for
+    # minutes) would inflate the baseline and make every later wait a no-op.
+    if any(getattr(spec, "kind", None) == "ollama" for spec in specs):
+        ollama_unload_all()
+    baseline = _gpu_mem_used_gb()
 
-    for spec in specs:
+    for i, spec in enumerate(specs):
         result = BenchmarkResult(model_name=spec.name, duration_s=duration_s, started_at=time.time())
         try:
             if on_status:
@@ -120,9 +152,20 @@ def run_managed_suite(
         except Exception as exc:  # noqa: BLE001 - reported per model, never aborts the suite
             result.error = str(exc)
 
+        if i < len(specs) - 1:  # nothing follows the last model, so nothing to wait for
+            if on_status:
+                on_status(f"Waiting for GPU memory to clear after {spec.name}...")
+            cleared, used = _wait_for_gpu_memory_baseline(baseline, timeout_s=clear_timeout_s)
+            if not cleared:
+                result.gpu_cleanup_warning = _cleanup_warning(used, baseline, clear_timeout_s)
+                if on_status:
+                    on_status(f"{spec.name}: {result.gpu_cleanup_warning}")
+            # Ratchet the baseline down: whatever the GPUs actually settle at
+            # is a truer floor than the reading taken before the suite began.
+            baseline = {g: min(b, used.get(g, b)) for g, b in baseline.items()}
+
         result.save()
         results.append(result)
-        _wait_for_gpu_memory_baseline(baseline_gb, timeout_s=clear_timeout_s)
 
     return results
 
@@ -141,7 +184,7 @@ def run_benchmark_suite(
     back near its pre-suite baseline, so a still-loaded previous model
     doesn't contaminate the next model's memory reading."""
     results = []
-    baseline_gb = _total_gpu_mem_used_gb() if clear_gpu_between_runs else None
+    baseline = _gpu_mem_used_gb() if clear_gpu_between_runs else None
 
     for i, config in enumerate(configs):
         def _forward(result: BenchmarkResult, name: str = config.name) -> None:
@@ -149,7 +192,6 @@ def run_benchmark_suite(
                 on_token_update(name, result)
 
         result = run_benchmark(config, duration_s, poll_interval_s, _forward)
-        result.save()
         results.append(result)
 
         if config.unload_cmd:
@@ -159,7 +201,12 @@ def run_benchmark_suite(
                 pass
 
         is_last = i == len(configs) - 1
-        if clear_gpu_between_runs and baseline_gb is not None and not is_last:
-            _wait_for_gpu_memory_baseline(baseline_gb, timeout_s=clear_timeout_s)
+        if clear_gpu_between_runs and baseline is not None and not is_last:
+            cleared, used = _wait_for_gpu_memory_baseline(baseline, timeout_s=clear_timeout_s)
+            if not cleared:
+                result.gpu_cleanup_warning = _cleanup_warning(used, baseline, clear_timeout_s)
+            baseline = {g: min(b, used.get(g, b)) for g, b in baseline.items()}
+
+        result.save()
 
     return results

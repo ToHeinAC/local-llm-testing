@@ -30,6 +30,7 @@ class BenchmarkResult:
     error: str | None = None
     served_model: str | None = None
     gpu_cleanup_warning: str | None = None
+    gpu_placement: str | None = None   # which GPU(s) llama.cpp actually used
 
     def save(self, results_dir: Path = RESULTS_DIR) -> Path:
         results_dir.mkdir(parents=True, exist_ok=True)
@@ -137,7 +138,11 @@ def run_managed_suite(
         try:
             if on_status:
                 on_status(f"Starting {spec.name}...")
-            with managed_endpoint(spec, llama_binary=llama_binary, log_dir=log_dir) as (base_url, model_id):
+            placement: list[str] = []
+            with managed_endpoint(
+                spec, llama_binary=llama_binary, log_dir=log_dir, on_status=on_status,
+                on_placement=lambda p: placement.append(p.reason),
+            ) as (base_url, model_id):
                 config = ModelConfig(name=spec.name, base_url=base_url, model=model_id, prompt=prompt)
                 if on_status:
                     on_status(f"Benchmarking {spec.name}...")
@@ -147,6 +152,7 @@ def run_managed_suite(
                         on_token_update(name, r)
 
                 result = run_benchmark(config, duration_s, poll_interval_s, _forward)
+                result.gpu_placement = placement[0] if placement else None
                 if on_status:
                     on_status(f"Stopping {spec.name}...")
         except Exception as exc:  # noqa: BLE001 - reported per model, never aborts the suite

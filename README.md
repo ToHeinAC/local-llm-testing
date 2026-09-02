@@ -29,8 +29,8 @@ In the sidebar:
      found automatically under `llama-cpp-bin/`)
    - **Ollama models** — everything in `ollama list`
    "Rescan" refreshes both lists.
-2. Set the prompt, duration-per-model, and (optionally) `-ngl`/`-c` for
-   llama.cpp.
+2. Set the prompt, duration-per-model, and (optionally) `-ngl`/`-c`/GPU
+   placement for llama.cpp.
 3. "Run benchmark" — the chart updates live as each model runs.
 
 Each model keeps one fixed color across all four chart panels for the rest
@@ -55,10 +55,11 @@ context, because CPU-side attention scales badly.
 Per backend:
 - **llama.cpp** — a `llama-server` is spawned on a free port, then
   terminated (SIGTERM, escalating to SIGKILL) when the model is done.
-- **Ollama** — the daemon is shared and can't be stopped without root, so
-  the app evicts every other loaded model first (`keep_alive: 0`), then
-  unloads the benchmarked model afterwards. Equivalent isolation without
-  touching the service.
+- **Ollama** — the system daemon can't be stopped or reconfigured without
+  root, so the app evicts every model it holds (`keep_alive: 0`) and then
+  runs its *own* `ollama serve` on a spare port against the same model
+  store, killed when the model is done. Equivalent isolation and the same
+  GPU/context control as llama.cpp, without touching the service.
 
 Spawned servers are tracked and stopped on exit and via "Stop app", so a
 run can't strand one holding tens of GB of VRAM.
@@ -66,6 +67,31 @@ run can't strand one holding tens of GB of VRAM.
 Endpoints the app doesn't manage (vLLM, LM Studio, a remote box) aren't in
 this flow — see [`bind-models.md`](bind-models.md) for those, and mind that
 anything else holding VRAM will skew results.
+
+### One GPU per model, unless it cannot fit
+
+By default the app keeps each llama.cpp model on a **single** GPU. Splitting
+layers across cards does not speed up single-stream decoding — the cards run
+in sequence, each idle while the other works, and every token crosses PCIe.
+Measured here at `-c 8192`: gemma-4-E4B 94 → **170 tok/s** and Qwen3.8-27B
+29 → **44 tok/s** when pinned instead of split.
+
+"GPU placement" in the sidebar picks the emptiest card that fits the model's
+estimated footprint (weights + KV cache for the chosen context + compute
+buffers), and splits only when none does; a pinned server that dies while
+loading is retried split automatically. Override with "Force one GPU" or
+"Split across all GPUs". Each result JSON records the placement used under
+`gpu_placement`. Details and the equivalent `--device` flags are in
+[`bind-models.md`](bind-models.md#gpu-placement-one-card-unless-the-model-cannot-fit).
+
+**This covers Ollama too.** Its system service runs as another user under
+systemd, so its environment can't be changed without root — and changing it
+would disrupt anything else using `:11434`. Instead the app starts its own
+`ollama serve` on a spare port against the same model store, pinned with
+`CUDA_VISIBLE_DEVICES` and matched to the same context size, and stops it
+afterwards; if that daemon can't start it falls back to the shared one and
+says so. The exact env and the reason each variable is needed are in
+[`bind-models.md`](bind-models.md#ollama-the-app-runs-its-own-daemon).
 
 ## Interpreting results
 
@@ -113,7 +139,9 @@ forwarded/SSH connections on the same machine.
   endpoint actually serves), `benchmark.py` (orchestrates a run/suite, saves
   results), `analysis.py` (turns raw samples into plottable DataFrames,
   assigns per-model colors), `plotting.py` (builds the comparison figure),
-  `servers.py` (discovers models, starts/stops each backend)
+  `servers.py` (discovers models, starts/stops both backends' servers),
+  `placement.py` (reads GGUF metadata and free VRAM to decide which GPU a
+  model goes on)
 - `tests/` — unit tests for the above (`pytest -q`)
 - `bind-models.md` — backend details and troubleshooting
 - `models/` — GGUF files; everything here shows up in the app's picker

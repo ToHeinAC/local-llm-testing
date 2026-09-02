@@ -9,6 +9,7 @@ import streamlit as st
 
 from llm_bench.analysis import assign_color, reasoning_share
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
+from llm_bench.placement import PLACEMENT_MODES
 from llm_bench.plotting import make_figure
 from llm_bench.servers import (
     ManagedModelSpec,
@@ -23,6 +24,11 @@ st.set_page_config(page_title="Check LLMs", layout="wide")
 MODELS_DIR = Path("models")
 LLAMA_BIN_ROOT = Path("llama-cpp-bin")
 DEFAULT_PROMPT = "Write a detailed short story about a lighthouse keeper."
+PLACEMENT_LABELS = {
+    "auto": "Auto — one GPU when it fits (recommended)",
+    "single": "Force one GPU",
+    "split": "Split across all GPUs",
+}
 
 if "results" not in st.session_state:
     st.session_state.results = {}
@@ -59,7 +65,11 @@ with st.sidebar:
     chosen_ollama = st.multiselect(
         "Ollama models",
         options=ollama_tags,
-        help="Served by the running Ollama daemon; other models are evicted first, and this one is unloaded afterwards.",
+        help=(
+            "Discovered from the daemon on :11434, but served by a second daemon the app "
+            "starts on a spare port against the same model store — so it can pin the GPU "
+            "and match the context size without touching your system service."
+        ),
     )
     if not ollama_tags:
         st.caption("Ollama daemon not reachable on :11434.")
@@ -72,9 +82,27 @@ with st.sidebar:
     prompt = st.text_area("Prompt", value=DEFAULT_PROMPT)
     duration_s = st.slider("Duration per model (s)", 5, 300, 30)
     poll_interval_s = st.slider("GPU poll interval (s)", 0.2, 5.0, 1.0)
-    with st.expander("llama.cpp server options"):
-        ngl = st.number_input("GPU layers (-ngl)", value=999, min_value=0, help="999 = offload everything.")
-        ctx = st.number_input("Context size (-c)", value=8192, min_value=512, step=512)
+    with st.expander("Server options"):
+        placement = st.selectbox(
+            "GPU placement",
+            options=PLACEMENT_MODES,
+            format_func=lambda m: PLACEMENT_LABELS[m],
+            help=(
+                "Splitting a model across GPUs does not speed up single-stream decoding — "
+                "the cards run in sequence and every token crosses PCIe. Auto keeps a model "
+                "on one GPU whenever it fits, and splits only when it must. Applies to both "
+                "backends."
+            ),
+        )
+        ctx = st.number_input(
+            "Context size", value=8192, min_value=512, step=512,
+            help="llama.cpp -c, and OLLAMA_CONTEXT_LENGTH on the daemon the app starts. "
+                 "Left to itself Ollama uses the model's maximum, which is not comparable.",
+        )
+        ngl = st.number_input(
+            "GPU layers (-ngl)", value=999, min_value=0,
+            help="llama.cpp only. 999 = offload everything.",
+        )
 
     st.divider()
     if st.button("Stop app", type="secondary"):
@@ -83,10 +111,12 @@ with st.sidebar:
         os.kill(os.getpid(), signal.SIGTERM)
 
 specs = [
-    ManagedModelSpec(name=Path(p).stem, kind="llamacpp", ref=p, ngl=int(ngl), ctx=int(ctx))
+    ManagedModelSpec(name=Path(p).stem, kind="llamacpp", ref=p, ngl=int(ngl), ctx=int(ctx),
+                     placement=placement)
     for p in chosen_gguf
 ] + [
-    ManagedModelSpec(name=tag, kind="ollama", ref=tag) for tag in chosen_ollama
+    ManagedModelSpec(name=tag, kind="ollama", ref=tag, ctx=int(ctx), placement=placement)
+    for tag in chosen_ollama
 ]
 for spec in specs:
     assign_color(st.session_state.model_colors, spec.name)
@@ -145,6 +175,10 @@ if run_clicked:
                 f"**{r.model_name}**: {r.gpu_cleanup_warning}. Something outside this run is holding VRAM — "
                 f"treat the next model's memory figure as contaminated."
             )
+
+    for r in results:
+        if r.gpu_placement:
+            st.caption(f"{r.model_name} — GPU placement: {r.gpu_placement}")
 
     for r in results:
         share = reasoning_share(r.token_events)

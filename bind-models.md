@@ -33,6 +33,9 @@ LD_LIBRARY_PATH=. ./llama-server \
 - `-ngl 999` offloads every layer to GPU; with 2+ GPUs visible, llama.cpp
   splits layers across them automatically (Vulkan backend here, since no
   CUDA toolkit/cmake is installed — see `llama-cpp-bin/` for the binary).
+  **That automatic split is usually the wrong default** — add
+  `--device Vulkan1` to keep the model on one card. See
+  [GPU placement](#gpu-placement-one-card-unless-the-model-cannot-fit).
 - `--host 127.0.0.1` keeps it local-only. Use `0.0.0.0` only if another
   machine needs to reach it, and only if you understand the exposure.
 - `model` field is ignored server-side — any id works in the app (e.g.
@@ -81,11 +84,103 @@ when a single-model endpoint serves two differently-named entries it fails
 the run loudly instead of reporting a bogus comparison. After each run,
 "What each endpoint actually served" shows the real file per model.
 
-**Running both at once needs the VRAM for both.** Qwen3.8-27B Q4_K_XL alone
-holds ~37 GB across the pair of 4090s, leaving too little for a second
-model at full offload. Either stop one server before benchmarking the
-other (sequential, cleanest for memory readings), or give each a smaller
-context so both fit.
+**Running both at once needs the VRAM for both.** At `-c 8192` Qwen3.8-27B
+Q4_K_XL holds ~19 GB and gemma-4-E4B ~5.7 GB, so both do fit on the pair —
+but only by splitting each one, which is slower than giving each a card to
+itself (see below). At the model's full `-c 131072` the Qwen KV cache alone
+is ~35 GB and nothing else fits. Either stop one server before benchmarking
+the other (sequential, cleanest for memory readings), or give each a
+smaller context so both fit.
+
+## GPU placement: one card unless the model cannot fit
+
+Splitting a model across both 4090s does **not** make generation faster. A
+layer split runs the cards *sequentially* — each idles while the other
+works, and every token crosses PCIe between them. It buys capacity, not
+speed. Measured on this box at `-c 8192`, `llama-b10754`, Vulkan:
+
+| Model | Split across both | Pinned to one card |
+|---|---|---|
+| gemma-4-E4B-it-Q4_K_M | 94 tok/s (2.96 + 2.73 GB, util 52 % + 33 %) | **170 tok/s** (4.2 GB, util 84 %) |
+| Qwen3.8-27B-UD-Q4_K_XL | 29 tok/s (9.0 + 10.1 GB, util 61 % + 36 %) | **44 tok/s** (17.6 GB, util 93 %) |
+
+Note what utilization does *not* tell you: the split's two cards sum to
+~85 % for gemma and the pinned card sits at 84 %, yet the pinned run is 1.8×
+faster. `utilization.gpu` is a duty cycle — the fraction of sampled time
+some kernel was resident — not a measure of work done, and in a split much
+of that time is one card waiting on the other. Power draw is the better
+proxy.
+
+Pinning also *saves* memory (4.2 GB vs 5.7 GB for gemma): a split allocates
+compute buffers on both cards.
+
+Pin with `--device`, using the names from `--list-devices`:
+
+```bash
+LD_LIBRARY_PATH=. ./llama-server --list-devices
+#   Vulkan0: NVIDIA GeForce RTX 4090 (24564 MiB, 22987 MiB free)
+#   Vulkan1: NVIDIA GeForce RTX 4090 (24564 MiB, 23163 MiB free)
+
+LD_LIBRARY_PATH=. ./llama-server -m ../../models/gemma-4-E4B-it-Q4_K_M.gguf \
+  -ngl 999 -c 8192 --device Vulkan1 --host 127.0.0.1 --port 8081
+```
+
+`check-llms-app.py` does this for you. Sidebar → "llama.cpp server options"
+→ **GPU placement**, default **Auto**: it reads free VRAM from
+`--list-devices`, estimates what the model needs (GGUF weights + f16 KV
+cache for the chosen `-c` + ~1 GB of compute buffers), and pins to the
+emptiest card that fits with 1 GB to spare. Only when no single card fits
+does it fall back to a split. If the estimate is too optimistic and the
+pinned server dies while loading, the app retries split automatically and
+keeps the failed attempt's log as `<model>.server.pinned-failed.log`. The
+placement used is recorded in each run's result JSON as `gpu_placement`.
+
+### Ollama: the app runs its own daemon
+
+The system service runs as `User=ollama` under systemd, so its environment
+can only be changed with root — and changing it would disrupt everything
+else on `:11434`. Instead the app starts a **second** `ollama serve` on a
+spare port (11435+) against the same model store, benchmarks against that,
+and kills it afterwards. Same lifecycle it already gives `llama-server`.
+
+The env it sets:
+
+| Variable | Why |
+|---|---|
+| `OLLAMA_HOST=127.0.0.1:<free port>` | doesn't collide with the system daemon |
+| `OLLAMA_MODELS` | the store with the most manifests (here `/usr/share/ollama/.ollama/models`, world-readable, so no copy needed) |
+| `CUDA_VISIBLE_DEVICES` | the actual pin, set only when a card was chosen |
+| `CUDA_DEVICE_ORDER=PCI_BUS_ID` | CUDA orders devices *fastest-first* by default, which need not match nvidia-smi's PCI order — without this, index 1 can select GPU 0 |
+| `OLLAMA_VULKAN=0` | **required.** Ollama offers each card through CUDA *or* Vulkan. Hiding one from CUDA alone makes it reappear as a Vulkan device and load there |
+| `OLLAMA_SCHED_SPREAD=0` | prefer the fewest GPUs |
+| `OLLAMA_NUM_PARALLEL=1` | the system daemon runs 4, which divides the KV cache across four slots — not what a single-stream benchmark should measure |
+| `OLLAMA_CONTEXT_LENGTH` | matches llama.cpp's `-c`; left alone Ollama uses the model's maximum (131072 for gemma4), which is not comparable |
+
+If that daemon can't start (no `ollama` on `PATH`, port taken), the app says
+so and falls back to the shared daemon on `:11434` — unpinned, but the run
+still completes. Its log is `<model>.ollama.log` in `llm_bench_results/`.
+
+`OLLAMA_VULKAN=0` does not change which backend gets used in the normal
+case: with both cards visible Ollama already picks CUDA (`CUDA0` = PCI
+`01:00.0`, `CUDA1` = `02:00.0`). It only stops Vulkan from re-exposing a
+card that `CUDA_VISIBLE_DEVICES` was meant to hide.
+
+### Backends compared at matched settings
+
+Once both backends are pinned to one card and run at the same `-c 8192`,
+the earlier gap between them almost disappears — it was placement and
+context, not CUDA vs Vulkan:
+
+| Setup | tok/s |
+|---|---|
+| Ollama, shared daemon (split, `num_parallel=4`, ctx 131072) | 149 |
+| Ollama, managed daemon (pinned, `num_parallel=1`, ctx 8192) | **164** |
+| llama.cpp Vulkan, split across both cards, ctx 8192 | 94 |
+| llama.cpp Vulkan, pinned to one card, ctx 8192 | **170** |
+
+So llama.cpp on Vulkan slightly *beats* Ollama on CUDA here for the same
+model. A CUDA build of llama.cpp may still be worth having, but it is not
+what explained the original difference.
 
 Ollama is the exception — it hosts many models behind one port and *does*
 route by model id, so several entries legitimately share

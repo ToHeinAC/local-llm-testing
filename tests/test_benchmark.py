@@ -115,6 +115,30 @@ def test_suite_records_and_reports_a_gpu_that_never_cleared(monkeypatch, tmp_pat
     assert any("8.0 GB" in s for s in statuses), "the user must see it in the UI, not just the JSON"
 
 
+def test_suite_records_which_gpus_a_model_ran_on(monkeypatch, tmp_path):
+    """Placement changes throughput, so a saved result is only comparable to
+    another if it says which GPUs it used."""
+    from llm_bench.placement import Placement
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(bench, "_gpu_mem_used_gb", lambda: {0: 1.0})
+    monkeypatch.setattr(bench, "_wait_for_gpu_memory_baseline", lambda *a, **k: (True, {0: 1.0}))
+    monkeypatch.setattr(
+        bench, "run_benchmark",
+        lambda config, *a, **k: BenchmarkResult(model_name=config.name, duration_s=1, started_at=0),
+    )
+
+    @contextlib.contextmanager
+    def _endpoint(spec, on_placement=None, **_kwargs):
+        on_placement(Placement(["Vulkan1"], "fits on Vulkan1 alone"))
+        yield "http://localhost:1/v1", spec.ref
+
+    monkeypatch.setattr("llm_bench.servers.managed_endpoint", _endpoint)
+    results = run_managed_suite([ManagedModelSpec(name="a", kind="llamacpp", ref="a.gguf")], duration_s=1)
+
+    assert results[0].gpu_placement == "fits on Vulkan1 alone"
+
+
 def test_suite_measures_baseline_after_evicting_resident_ollama_models(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     events = []

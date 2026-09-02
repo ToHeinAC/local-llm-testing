@@ -75,10 +75,6 @@ with st.sidebar:
     with st.expander("llama.cpp server options"):
         ngl = st.number_input("GPU layers (-ngl)", value=999, min_value=0, help="999 = offload everything.")
         ctx = st.number_input("Context size (-c)", value=8192, min_value=512, step=512)
-    clear_timeout_s = st.slider(
-        "Max wait for GPU memory to clear (s)", 5, 180, 60,
-        help="After each model shuts down, wait for GPU memory to fall back to its pre-run baseline.",
-    )
 
     st.divider()
     if st.button("Stop app", type="secondary"):
@@ -123,7 +119,7 @@ if run_clicked:
         st.session_state._last_render = now
         st.session_state.results[name] = result
         chart_placeholder.plotly_chart(
-            make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+            make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
         )
 
     try:
@@ -131,7 +127,6 @@ if run_clicked:
             specs,
             duration_s=duration_s,
             poll_interval_s=poll_interval_s,
-            clear_timeout_s=clear_timeout_s,
             llama_binary=Path(llama_binary) if llama_binary else None,
             log_dir=RESULTS_DIR,
             prompt=prompt,
@@ -145,6 +140,11 @@ if run_clicked:
         st.session_state.results[r.model_name] = r
         if r.error:
             st.error(f"**{r.model_name}** failed: {r.error}")
+        if r.gpu_cleanup_warning:
+            st.warning(
+                f"**{r.model_name}**: {r.gpu_cleanup_warning}. Something outside this run is holding VRAM — "
+                f"treat the next model's memory figure as contaminated."
+            )
 
     for r in results:
         share = reasoning_share(r.token_events)
@@ -160,9 +160,9 @@ if run_clicked:
     if not any(r.error for r in results):
         status_placeholder.success(f"Done. Results saved under {RESULTS_DIR}/")
     chart_placeholder.plotly_chart(
-        make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+        make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
     )
 elif st.session_state.results:
     chart_placeholder.plotly_chart(
-        make_figure(st.session_state.results, st.session_state.model_colors), use_container_width=True
+        make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
     )

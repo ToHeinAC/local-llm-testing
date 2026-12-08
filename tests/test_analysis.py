@@ -50,3 +50,22 @@ def test_assign_color_wraps_palette():
     assert assign_color(colors, "a", palette) == "red"
     assert assign_color(colors, "b", palette) == "blue"
     assert assign_color(colors, "c", palette) == "red"
+
+
+def test_transcript_splits_reasoning_from_answer():
+    from llm_bench.analysis import transcript
+
+    events = [
+        {"kind": "reasoning", "text": "Let "},
+        {"kind": "reasoning", "text": "me think."},
+        {"kind": "content", "text": "It is "},
+        {"kind": "content", "text": "21978."},
+    ]
+    assert transcript(events) == ("Let me think.", "It is 21978.")
+
+
+def test_transcript_tolerates_events_without_text():
+    """Result files saved before text was recorded have no `text` key."""
+    from llm_bench.analysis import transcript
+
+    assert transcript([{"kind": "content", "chars": 3}]) == ("", "")

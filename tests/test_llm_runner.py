@@ -76,3 +76,33 @@ def test_stream_completion_accepts_real_event_stream():
 
     assert len(events) == 1
     assert events[0]["chars"] == 2
+
+
+def _fake_stream(lines):
+    fake_response = MagicMock()
+    fake_response.ok = True
+    fake_response.headers = {"content-type": "text/event-stream"}
+    fake_response.iter_lines.return_value = iter(lines)
+    return fake_response
+
+
+def test_stream_completion_keeps_streamed_text():
+    """The GUI shows the answer (or the reasoning so far), so each event
+    must carry its text, not only its length."""
+    lines = [
+        'data: {"choices":[{"delta":{"reasoning_content":"Think"}}]}',
+        'data: {"choices":[{"delta":{"content":"Answer"}}]}',
+        "data: [DONE]",
+    ]
+    with patch("llm_bench.llm_runner.requests.post", return_value=_fake_stream(lines)):
+        events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
+    assert [e["text"] for e in events] == ["Think", "Answer"]
+
+
+def test_stream_completion_accepts_reasoning_field():
+    """Some OpenAI-compatible servers name the thinking delta `reasoning`
+    instead of `reasoning_content`; dropping it hides the whole thought."""
+    lines = ['data: {"choices":[{"delta":{"reasoning":"Hmm"}}]}', "data: [DONE]"]
+    with patch("llm_bench.llm_runner.requests.post", return_value=_fake_stream(lines)):
+        events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
+    assert [(e["kind"], e["text"]) for e in events] == [("reasoning", "Hmm")]

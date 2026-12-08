@@ -20,6 +20,13 @@ def reasoning_share(events: list[dict]) -> float:
     return reasoning / len(events)
 
 
+def transcript(events: list[dict]) -> tuple[str, str]:
+    """(reasoning, answer) text streamed so far, rebuilt from token events."""
+    reasoning = "".join(e.get("text", "") for e in events if e.get("kind") == "reasoning")
+    answer = "".join(e.get("text", "") for e in events if e.get("kind") == "content")
+    return reasoning, answer
+
+
 def assign_color(colors: dict[str, str], name: str, palette: list[str] = DEFAULT_COLOR_PALETTE) -> str:
     """Assigns `name` a stable color from `palette` on first sight, recorded
     into `colors` (mutated in place) so repeat calls and future benchmark

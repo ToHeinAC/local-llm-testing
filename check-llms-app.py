@@ -7,7 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from llm_bench.analysis import assign_color, reasoning_share
+from llm_bench.analysis import assign_color, reasoning_share, transcript
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
 from llm_bench.placement import PLACEMENT_MODES
 from llm_bench.plotting import make_figure
@@ -137,6 +137,34 @@ run_clicked = st.button("Run benchmark", type="primary", disabled=not specs)
 
 chart_placeholder = st.empty()
 status_placeholder = st.empty()
+answers_placeholder = st.empty()
+
+
+def render_answers(results: dict[str, BenchmarkResult], streaming: str | None = None) -> None:
+    """Each model's answer; while it has none, its reasoning so far as a
+    preliminary result."""
+    with answers_placeholder.container():
+        if results:
+            st.subheader("Answers")
+        for name, result in results.items():
+            render_answer(name, result, live=name == streaming)
+
+
+def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
+    reasoning, answer = transcript(result.token_events)
+    st.markdown(f"**{name}**" + (" — streaming…" if live else ""))
+    if answer:
+        with st.container(height=400):
+            st.markdown(answer)
+        if reasoning:
+            with st.expander(f"Reasoning ({len(reasoning):,} chars)"):
+                st.text(reasoning)
+    elif reasoning:
+        st.info("No answer yet — preliminary result: the model's reasoning so far.")
+        with st.container(height=400):
+            st.text(reasoning)
+    else:
+        st.caption("No text streamed.")
 
 if run_clicked:
     st.session_state.results = {}
@@ -154,6 +182,7 @@ if run_clicked:
         chart_placeholder.plotly_chart(
             make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
         )
+        render_answers(st.session_state.results, streaming=name)
 
     try:
         results = run_managed_suite(
@@ -199,7 +228,9 @@ if run_clicked:
     chart_placeholder.plotly_chart(
         make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
     )
+    render_answers(st.session_state.results)
 elif st.session_state.results:
     chart_placeholder.plotly_chart(
         make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
     )
+    render_answers(st.session_state.results)

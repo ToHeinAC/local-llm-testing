@@ -113,11 +113,12 @@ def stream_completion(
             # Reasoning models stream thinking tokens under reasoning_content;
             # they cost the same GPU time, so they count toward throughput.
             content = delta.get("content") or ""
-            reasoning = delta.get("reasoning_content") or ""
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
             text = content or reasoning
             if not text:
                 continue
-            event = {"t": elapsed, "chars": len(text), "kind": "content" if content else "reasoning"}
+            kind = "content" if content else "reasoning"
+            event = {"t": elapsed, "chars": len(text), "kind": kind, "text": text}
             events.append(event)
             if on_token:
                 on_token(event)

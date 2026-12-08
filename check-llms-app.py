@@ -11,6 +11,7 @@ from llm_bench.analysis import assign_color, reasoning_share
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
 from llm_bench.placement import PLACEMENT_MODES
 from llm_bench.plotting import make_figure
+from llm_bench.prompts import PRESET_PROMPTS, default_ollama_selection
 from llm_bench.servers import (
     ManagedModelSpec,
     discover_gguf_models,
@@ -23,7 +24,6 @@ st.set_page_config(page_title="Check LLMs", layout="wide")
 
 MODELS_DIR = Path("models")
 LLAMA_BIN_ROOT = Path("llama-cpp-bin")
-DEFAULT_PROMPT = "Write a detailed short story about a lighthouse keeper."
 PLACEMENT_LABELS = {
     "auto": "Auto — one GPU when it fits (recommended)",
     "single": "Force one GPU",
@@ -65,6 +65,7 @@ with st.sidebar:
     chosen_ollama = st.multiselect(
         "Ollama models",
         options=ollama_tags,
+        default=default_ollama_selection(ollama_tags),
         help=(
             "Discovered from the daemon on :11434, but served by a second daemon the app "
             "starts on a spare port against the same model store — so it can pin the GPU "
@@ -79,7 +80,9 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    prompt = st.text_area("Prompt", value=DEFAULT_PROMPT)
+    preset = st.selectbox("Test question", options=list(PRESET_PROMPTS))
+    # Keyed per preset: switching presets loads its text, edits stick per preset.
+    prompt = st.text_area("Prompt", value=PRESET_PROMPTS[preset], key=f"prompt::{preset}")
     duration_s = st.slider("Duration per model (s)", 5, 300, 30)
     poll_interval_s = st.slider("GPU poll interval (s)", 0.2, 5.0, 1.0)
     with st.expander("Server options"):

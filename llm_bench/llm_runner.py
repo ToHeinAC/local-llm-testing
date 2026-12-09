@@ -95,6 +95,9 @@ def stream_completion(
         raise RuntimeError(f"HTTP {response.status_code}: {_extract_error(response)}")
     if "event-stream" not in response.headers.get("content-type", ""):
         raise RuntimeError(f"Server did not stream a response: {_extract_error(response)}")
+    # SSE is UTF-8 by spec, but servers (Ollama) omit the charset and requests
+    # then assumes ISO-8859-1 for text/*, garbling every non-ASCII character.
+    response.encoding = "utf-8"
     try:
         for line in response.iter_lines(decode_unicode=True):
             elapsed = time.monotonic() - start

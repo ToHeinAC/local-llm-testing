@@ -1,6 +1,8 @@
+import io
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from llm_bench.llm_runner import stream_completion
 from llm_bench.models import ModelConfig
@@ -106,3 +108,24 @@ def test_stream_completion_accepts_reasoning_field():
     with patch("llm_bench.llm_runner.requests.post", return_value=_fake_stream(lines)):
         events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
     assert [(e["kind"], e["text"]) for e in events] == [("reasoning", "Hmm")]
+
+
+def _real_sse_response(body: bytes) -> requests.Response:
+    """A genuine requests.Response, so its own charset handling is exercised:
+    a text/* type without charset makes requests assume ISO-8859-1."""
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["content-type"] = "text/event-stream"
+    response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+    response.raw = io.BytesIO(body)
+    return response
+
+
+def test_stream_completion_decodes_utf8_without_charset_header():
+    """Ollama sends `text/event-stream` with no charset. Decoding it as
+    Latin-1 turns U+2011 (non-breaking hyphen) into 'â\\x80\\x91' mojibake."""
+    text = "co‑rotating — θ ✓"
+    body = ('data: {"choices":[{"delta":{"content":"%s"}}]}\n\ndata: [DONE]\n\n' % text).encode("utf-8")
+    with patch("llm_bench.llm_runner.requests.post", return_value=_real_sse_response(body)):
+        events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
+    assert [e["text"] for e in events] == [text]

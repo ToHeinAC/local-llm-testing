@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 # Appended to every preset so answers render cleanly in the GUI.
-MARKDOWN_INSTRUCTION = "\n\nFormat your entire answer in Markdown."
+MARKDOWN_INSTRUCTION = (
+    "\n\nYou must answer in polished markdown such that the answer is displayed "
+    "nicely in the streamlit GUI."
+)
 
 # Label -> prompt text. The first entry is the app's default.
 _BASE_PROMPTS: dict[str, str] = {

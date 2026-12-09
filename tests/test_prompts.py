@@ -33,5 +33,6 @@ def test_presets_include_physics_derivations():
 
 
 def test_every_preset_requires_markdown_answer():
-    assert "Markdown" in MARKDOWN_INSTRUCTION
+    assert "polished markdown" in MARKDOWN_INSTRUCTION
+    assert "streamlit GUI" in MARKDOWN_INSTRUCTION
     assert all(t.endswith(MARKDOWN_INSTRUCTION) for t in PRESET_PROMPTS.values())

@@ -156,6 +156,9 @@ def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
     if answer:
         with st.container(height=400):
             st.markdown(answer)
+        # Copying rendered math duplicates it (θθ); st.code's copy icon gives the source.
+        with st.expander("Raw markdown (copy)"):
+            st.code(answer, language="markdown", wrap_lines=True)
         if reasoning:
             with st.expander(f"Reasoning ({len(reasoning):,} chars)"):
                 st.text(reasoning)

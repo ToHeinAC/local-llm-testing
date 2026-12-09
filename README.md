@@ -17,7 +17,7 @@ itself, so nothing needs to be running beforehand — put GGUF files in
 ## Launch the app
 
 ```bash
-streamlit run check-llms-app.py
+uv run --no-project --with-requirements requirements-llm-bench.txt streamlit run check-llms-app.py
 ```
 
 `.streamlit/config.toml` pins the port to `8765` (not Streamlit's default

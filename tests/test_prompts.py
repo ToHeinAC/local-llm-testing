@@ -19,3 +19,9 @@ def test_qwen4_is_default_ollama_model():
 def test_default_selection_only_keeps_installed_tags():
     assert default_ollama_selection(["gemma4:e4b", "qwen4:35b-a3b"]) == ["qwen4:35b-a3b"]
     assert default_ollama_selection(["gemma4:e4b"]) == []
+
+
+def test_presets_include_physics_derivations():
+    texts = list(PRESET_PROMPTS.values())
+    assert any("hoop" in t and "√(g/R)" in t for t in texts)
+    assert any("δ(x − L/2)" in t and "second-order" in t for t in texts)

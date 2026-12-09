@@ -11,6 +11,20 @@ PRESET_PROMPTS: dict[str, str] = {
         "Three gods answer 'da'/'ja' truthfully, falsely or randomly. Design the minimum "
         "number of yes/no questions to identify them, and justify it."
     ),
+    "Physics: bead on rotating hoop": (
+        "A bead of mass m slides without friction on a circular wire hoop of radius R. "
+        "The hoop rotates about its vertical diameter at constant angular velocity ω. "
+        "Derive the Lagrangian and find all equilibrium positions as a function of ω. "
+        "Determine their stability and the small-oscillation frequency about each stable "
+        "one. Explain what happens at the critical ω = √(g/R)."
+    ),
+    "Physics: delta perturbation in square well": (
+        "A particle in an infinite square well of width L (0 < x < L) has a small "
+        "perturbation V(x) = V₀·δ(x − L/2) added. Compute the first-order energy shifts "
+        "for all states n. Then compute the second-order correction to the ground state "
+        "as an infinite series. Evaluate it numerically to three significant figures in "
+        "units of V₀²·m·L²/ħ²."
+    ),
 }
 
 # Ollama tags preselected in the sidebar when the daemon has them.

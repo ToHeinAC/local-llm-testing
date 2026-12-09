@@ -31,6 +31,10 @@ _BASE_PROMPTS: dict[str, str] = {
         "as an infinite series. Evaluate it numerically to three significant figures in "
         "units of V₀²·m·L²/ħ²."
     ),
+    "Law: Pu-239 barrel as nuclear fuel (DE)": (
+        "Ist ein Fass mit 20g und 15g/300kg an Pu-239 ein Kernbrennstoff nach "
+        "deutschem Recht?"
+    ),
 }
 
 PRESET_PROMPTS: dict[str, str] = {

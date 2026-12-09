@@ -36,3 +36,14 @@ def test_every_preset_requires_markdown_answer():
     assert "polished markdown" in MARKDOWN_INSTRUCTION
     assert "streamlit GUI" in MARKDOWN_INSTRUCTION
     assert all(t.endswith(MARKDOWN_INSTRUCTION) for t in PRESET_PROMPTS.values())
+
+
+def test_presets_include_german_nuclear_law_question():
+    texts = list(PRESET_PROMPTS.values())
+    assert any(
+        t.startswith(
+            "Ist ein Fass mit 20g und 15g/300kg an Pu-239 ein Kernbrennstoff "
+            "nach deutschem Recht?"
+        )
+        for t in texts
+    )

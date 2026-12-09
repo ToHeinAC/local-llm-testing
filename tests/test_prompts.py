@@ -1,4 +1,9 @@
-from llm_bench.prompts import DEFAULT_OLLAMA_MODELS, PRESET_PROMPTS, default_ollama_selection
+from llm_bench.prompts import (
+    DEFAULT_OLLAMA_MODELS,
+    MARKDOWN_INSTRUCTION,
+    PRESET_PROMPTS,
+    default_ollama_selection,
+)
 
 
 def test_presets_include_reasoning_puzzles():
@@ -9,7 +14,7 @@ def test_presets_include_reasoning_puzzles():
 
 def test_first_preset_is_original_default():
     first = next(iter(PRESET_PROMPTS.values()))
-    assert first == "Write a detailed short story about a lighthouse keeper."
+    assert first.startswith("Write a detailed short story about a lighthouse keeper.")
 
 
 def test_qwen4_is_default_ollama_model():
@@ -25,3 +30,8 @@ def test_presets_include_physics_derivations():
     texts = list(PRESET_PROMPTS.values())
     assert any("hoop" in t and "√(g/R)" in t for t in texts)
     assert any("δ(x − L/2)" in t and "second-order" in t for t in texts)
+
+
+def test_every_preset_requires_markdown_answer():
+    assert "Markdown" in MARKDOWN_INSTRUCTION
+    assert all(t.endswith(MARKDOWN_INSTRUCTION) for t in PRESET_PROMPTS.values())

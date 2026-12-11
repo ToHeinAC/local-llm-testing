@@ -7,7 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from llm_bench.analysis import assign_color, reasoning_share, transcript
+from llm_bench.analysis import answer_footer, assign_color, reasoning_share, transcript
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
 from llm_bench.placement import PLACEMENT_MODES
 from llm_bench.plotting import make_figure
@@ -83,7 +83,15 @@ with st.sidebar:
     preset = st.selectbox("Test question", options=list(PRESET_PROMPTS))
     # Keyed per preset: switching presets loads its text, edits stick per preset.
     prompt = st.text_area("Prompt", value=PRESET_PROMPTS[preset], key=f"prompt::{preset}")
-    duration_s = st.slider("Duration per model (s)", 5, 300, 30)
+    col_duration, col_full = st.columns([3, 2], vertical_alignment="bottom")
+    run_to_answer = col_full.checkbox(
+        "Run until final answer", value=False,
+        help="Ignore the duration: each model generates until its answer is complete. "
+             "The time it took is shown at the bottom of the answer.",
+    )
+    duration_s = col_duration.slider(
+        "Duration per model (s)", 5, 300, 30, disabled=run_to_answer,
+    )
     poll_interval_s = st.slider("GPU poll interval (s)", 0.2, 5.0, 1.0)
     with st.expander("Server options"):
         placement = st.selectbox(
@@ -150,8 +158,18 @@ def render_answers(results: dict[str, BenchmarkResult], streaming: str | None = 
             render_answer(name, result, live=name == streaming)
 
 
+def _with_footer(answer: str, result: BenchmarkResult, live: bool) -> str:
+    """A finished answer ends with its thinking/answer token split, plus its
+    generation time in run-until-answer mode."""
+    if live:
+        return answer
+    elapsed = result.elapsed_s if result.run_to_completion else None
+    return f"{answer}\n\n---\n\n{answer_footer(result.token_events, elapsed, result.usage)}"
+
+
 def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
     reasoning, answer = transcript(result.token_events)
+    answer = _with_footer(answer, result, live) if answer else answer
     st.markdown(f"**{name}**" + (" — streaming…" if live else ""))
     if answer:
         with st.container(height=400):
@@ -190,7 +208,7 @@ if run_clicked:
     try:
         results = run_managed_suite(
             specs,
-            duration_s=duration_s,
+            duration_s=None if run_to_answer else duration_s,
             poll_interval_s=poll_interval_s,
             llama_binary=Path(llama_binary) if llama_binary else None,
             log_dir=RESULTS_DIR,
@@ -217,7 +235,7 @@ if run_clicked:
 
     for r in results:
         share = reasoning_share(r.token_events)
-        if share >= 0.99:
+        if share >= 0.99 and not run_to_answer:
             st.warning(
                 f"**{r.model_name}**: every streamed token was *reasoning* — it thought for the whole "
                 f"{duration_s}s window and never reached its answer. That tok/s is thinking throughput; "

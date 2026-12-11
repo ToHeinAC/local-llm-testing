@@ -62,17 +62,38 @@ def warmup_request(config: ModelConfig, timeout: float = 120.0) -> None:
     response.raise_for_status()
 
 
+def _rejects_reasoning(response: requests.Response) -> bool:
+    """Ollama answers 400 '"gemma3:4b" does not support thinking' when a
+    non-thinking model is sent reasoning_effort."""
+    return response.status_code == 400 and any(
+        word in response.text.lower() for word in ("thinking", "reasoning")
+    )
+
+
+def _open_stream(url: str, headers: dict, payload: dict, read_timeout: float) -> requests.Response:
+    """POSTs the streamed request; retries once without reasoning_effort if
+    the model can't think, so non-reasoning models still run."""
+    response = requests.post(url, headers=headers, json=payload, stream=True, timeout=(5, read_timeout))
+    if not response.ok and "reasoning_effort" in payload and _rejects_reasoning(response):
+        response.close()
+        payload = {k: v for k, v in payload.items() if k != "reasoning_effort"}
+        response = requests.post(url, headers=headers, json=payload, stream=True, timeout=(5, read_timeout))
+    return response
+
+
 def stream_completion(
     config: ModelConfig,
-    duration_s: float,
+    duration_s: float | None,
     on_token: Callable[[dict], None] | None = None,
+    on_usage: Callable[[dict], None] | None = None,
 ) -> list[dict]:
     """Streams a chat completion from an OpenAI-compatible endpoint.
 
     Each streamed SSE chunk is counted as one token-event (holds for
     llama.cpp server, vLLM and Ollama's OpenAI-compatible endpoint, which
     stream token-by-token). Stops after duration_s even if the model is
-    still generating.
+    still generating; duration_s=None runs until the model finishes.
+    on_usage receives the server's exact token usage, sent only at the end.
     """
     url = config.base_url.rstrip("/") + "/chat/completions"
     headers = {"Content-Type": "application/json"}
@@ -84,13 +105,16 @@ def stream_completion(
         "stream": True,
         "max_tokens": config.max_tokens,
         "temperature": config.temperature,
+        "stream_options": {"include_usage": True},
     }
+    if config.reasoning_effort:
+        payload["reasoning_effort"] = config.reasoning_effort
 
     events: list[dict] = []
     start = time.monotonic()
-    response = requests.post(
-        url, headers=headers, json=payload, stream=True, timeout=(5, duration_s + 15)
-    )
+    # Read timeout is the max gap between streamed bytes, not total time.
+    read_timeout = duration_s + 15 if duration_s is not None else 600
+    response = _open_stream(url, headers, payload, read_timeout)
     if not response.ok:
         raise RuntimeError(f"HTTP {response.status_code}: {_extract_error(response)}")
     if "event-stream" not in response.headers.get("content-type", ""):
@@ -101,7 +125,7 @@ def stream_completion(
     try:
         for line in response.iter_lines(decode_unicode=True):
             elapsed = time.monotonic() - start
-            if elapsed >= duration_s:
+            if duration_s is not None and elapsed >= duration_s:
                 break
             if not line or not line.startswith("data:"):
                 continue
@@ -112,7 +136,10 @@ def stream_completion(
                 chunk = json.loads(data)
             except json.JSONDecodeError:
                 continue
-            delta = chunk.get("choices", [{}])[0].get("delta", {})
+            if chunk.get("usage") and on_usage:
+                on_usage(chunk["usage"])
+            # The final usage chunk carries an empty choices list.
+            delta = (chunk.get("choices") or [{}])[0].get("delta", {})
             # Reasoning models stream thinking tokens under reasoning_content;
             # they cost the same GPU time, so they count toward throughput.
             content = delta.get("content") or ""

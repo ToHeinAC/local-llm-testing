@@ -20,6 +20,36 @@ def reasoning_share(events: list[dict]) -> float:
     return reasoning / len(events)
 
 
+def _token_split(events: list[dict], usage: dict | None) -> tuple[int, int, str]:
+    """(thinking, answer, prefix). Exact when the server reports reasoning
+    tokens; else the server's exact total split by the streamed-chunk share
+    ("~"); else raw chunk counts (stream cut before usage arrived)."""
+    chunks = len(events)
+    thinking_chunks = sum(1 for e in events if e.get("kind") == "reasoning")
+    total = (usage or {}).get("completion_tokens")
+    if not total:
+        return thinking_chunks, chunks - thinking_chunks, ""
+    reported = ((usage or {}).get("completion_tokens_details") or {}).get("reasoning_tokens")
+    if reported is not None:
+        return reported, total - reported, ""
+    thinking = round(total * thinking_chunks / chunks) if chunks else 0
+    return thinking, total - thinking, "~"
+
+
+def answer_footer(events: list[dict], elapsed_s: float | None, usage: dict | None = None) -> str:
+    """Markdown line closing an answer: thinking vs answer tokens, plus the
+    generation time when the model ran to completion."""
+    thinking, answer, approx = _token_split(events, usage)
+    total = (thinking + answer) or 1
+    parts = [
+        f"Thinking: {approx}{thinking:,} tokens ({thinking / total:.0%})",
+        f"Answer: {approx}{answer:,} tokens ({answer / total:.0%})",
+    ]
+    if elapsed_s is not None:
+        parts.append(f"Time elapsed: {elapsed_s:.1f} s")
+    return "*" + " · ".join(parts) + "*"
+
+
 def transcript(events: list[dict]) -> tuple[str, str]:
     """(reasoning, answer) text streamed so far, rebuilt from token events."""
     reasoning = "".join(e.get("text", "") for e in events if e.get("kind") == "reasoning")

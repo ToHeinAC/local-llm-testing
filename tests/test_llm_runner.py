@@ -129,3 +129,64 @@ def test_stream_completion_decodes_utf8_without_charset_header():
     with patch("llm_bench.llm_runner.requests.post", return_value=_real_sse_response(body)):
         events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
     assert [e["text"] for e in events] == [text]
+
+
+def _sse_response(lines):
+    response = MagicMock()
+    response.ok = True
+    response.headers = {"content-type": "text/event-stream"}
+    response.iter_lines.return_value = iter(lines)
+    return response
+
+
+def test_stream_completion_requests_low_reasoning_effort_by_default():
+    """Reasoning models (Qwen, Gemma 4) must think, but only at low effort —
+    both llama-server and Ollama read the OpenAI `reasoning_effort` field."""
+    with patch("llm_bench.llm_runner.requests.post", return_value=_sse_response(["data: [DONE]"])) as post:
+        stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
+
+    assert post.call_args.kwargs["json"]["reasoning_effort"] == "low"
+
+
+def test_stream_completion_retries_without_effort_for_non_thinking_models():
+    """Ollama rejects reasoning_effort on models without thinking
+    (`"gemma3:4b" does not support thinking`) — those must still run."""
+    rejected = MagicMock()
+    rejected.ok = False
+    rejected.status_code = 400
+    rejected.text = '{"error": {"message": "\\"gemma3:4b\\" does not support thinking"}}'
+    ok = _sse_response(['data: {"choices":[{"delta":{"content":"Hi"}}]}', "data: [DONE]"])
+
+    with patch("llm_bench.llm_runner.requests.post", side_effect=[rejected, ok]) as post:
+        events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=5)
+
+    assert len(events) == 1
+    assert "reasoning_effort" not in post.call_args_list[1].kwargs["json"]
+
+
+def test_stream_completion_without_duration_reads_until_done():
+    """duration_s=None means 'run until the final answer' — no time cutoff."""
+    lines = ['data: {"choices":[{"delta":{"content":"a"}}]}'] * 3 + ["data: [DONE]"]
+    with patch("llm_bench.llm_runner.requests.post", return_value=_sse_response(lines)):
+        events = stream_completion(ModelConfig(name="x", base_url="http://x", model="m"), duration_s=None)
+
+    assert len(events) == 3
+
+
+def test_stream_completion_reports_server_token_usage():
+    """Ollama packs several tokens into some chunks, so the exact count comes
+    from the final usage chunk (whose `choices` list is empty)."""
+    lines = [
+        'data: {"choices":[{"delta":{"content":"a"}}]}',
+        'data: {"choices":[],"usage":{"completion_tokens":7}}',
+        "data: [DONE]",
+    ]
+    usages = []
+    with patch("llm_bench.llm_runner.requests.post", return_value=_sse_response(lines)) as post:
+        events = stream_completion(
+            ModelConfig(name="x", base_url="http://x", model="m"), duration_s=None, on_usage=usages.append
+        )
+
+    assert post.call_args.kwargs["json"]["stream_options"] == {"include_usage": True}
+    assert len(events) == 1
+    assert usages == [{"completion_tokens": 7}]

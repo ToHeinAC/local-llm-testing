@@ -23,7 +23,7 @@ def _safe_filename(model_name: str) -> str:
 @dataclass
 class BenchmarkResult:
     model_name: str
-    duration_s: float
+    duration_s: float | None          # None = ran until the model finished
     started_at: float
     gpu_samples: list[dict] = field(default_factory=list)
     token_events: list[dict] = field(default_factory=list)
@@ -31,6 +31,12 @@ class BenchmarkResult:
     served_model: str | None = None
     gpu_cleanup_warning: str | None = None
     gpu_placement: str | None = None   # which GPU(s) llama.cpp actually used
+    elapsed_s: float | None = None     # wall time of the timed request
+    usage: dict | None = None          # server's exact token usage, if it sent one
+
+    @property
+    def run_to_completion(self) -> bool:
+        return self.duration_s is None
 
     def save(self, results_dir: Path = RESULTS_DIR) -> Path:
         results_dir.mkdir(parents=True, exist_ok=True)
@@ -80,7 +86,7 @@ def _cleanup_warning(used: dict[int, float], baseline: dict[int, float], timeout
 
 def run_benchmark(
     config: ModelConfig,
-    duration_s: float = 30.0,
+    duration_s: float | None = 30.0,
     poll_interval_s: float = 1.0,
     on_token_update: Callable[[BenchmarkResult], None] | None = None,
 ) -> BenchmarkResult:
@@ -95,16 +101,21 @@ def run_benchmark(
 
     monitor = GPUMonitor(poll_interval_s=poll_interval_s, on_sample=result.gpu_samples.append)
     monitor.start()
+    request_start = time.monotonic()
     try:
         def _on_token(event: dict) -> None:
             result.token_events.append(event)
             if on_token_update:
                 on_token_update(result)
 
-        stream_completion(config, duration_s=duration_s, on_token=_on_token)
+        def _on_usage(usage: dict) -> None:
+            result.usage = usage
+
+        stream_completion(config, duration_s=duration_s, on_token=_on_token, on_usage=_on_usage)
     except Exception as exc:  # noqa: BLE001 - surfaced in result.error, not raised
         result.error = str(exc)
     finally:
+        result.elapsed_s = time.monotonic() - request_start
         monitor.stop()
 
     return result
@@ -112,7 +123,7 @@ def run_benchmark(
 
 def run_managed_suite(
     specs: list,
-    duration_s: float = 30.0,
+    duration_s: float | None = 30.0,
     poll_interval_s: float = 1.0,
     clear_timeout_s: float = 60.0,
     llama_binary: Path | None = None,
@@ -178,7 +189,7 @@ def run_managed_suite(
 
 def run_benchmark_suite(
     configs: list[ModelConfig],
-    duration_s: float = 30.0,
+    duration_s: float | None = 30.0,
     poll_interval_s: float = 1.0,
     clear_gpu_between_runs: bool = True,
     clear_timeout_s: float = 30.0,

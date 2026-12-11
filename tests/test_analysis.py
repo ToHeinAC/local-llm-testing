@@ -69,3 +69,43 @@ def test_transcript_tolerates_events_without_text():
     from llm_bench.analysis import transcript
 
     assert transcript([{"kind": "content", "chars": 3}]) == ("", "")
+
+
+def test_answer_footer_splits_thinking_and_answer_tokens():
+    from llm_bench.analysis import answer_footer
+
+    events = [{"kind": "reasoning"}] * 3 + [{"kind": "content"}]
+    footer = answer_footer(events, elapsed_s=None)
+
+    assert "Thinking: 3 tokens (75%)" in footer
+    assert "Answer: 1 tokens (25%)" in footer
+    assert "Time elapsed" not in footer
+
+
+def test_answer_footer_adds_elapsed_time_when_given():
+    from llm_bench.analysis import answer_footer
+
+    footer = answer_footer([{"kind": "content"}], elapsed_s=42.31)
+
+    assert "Thinking: 0 tokens (0%)" in footer
+    assert "Time elapsed: 42.3 s" in footer
+
+
+def test_answer_footer_uses_exact_server_total_split_by_chunk_share():
+    from llm_bench.analysis import answer_footer
+
+    events = [{"kind": "reasoning"}] * 3 + [{"kind": "content"}]
+    footer = answer_footer(events, elapsed_s=None, usage={"completion_tokens": 400})
+
+    assert "Thinking: ~300 tokens (75%)" in footer
+    assert "Answer: ~100 tokens (25%)" in footer
+
+
+def test_answer_footer_prefers_reported_reasoning_tokens():
+    from llm_bench.analysis import answer_footer
+
+    usage = {"completion_tokens": 400, "completion_tokens_details": {"reasoning_tokens": 100}}
+    footer = answer_footer([{"kind": "content"}], elapsed_s=None, usage=usage)
+
+    assert "Thinking: 100 tokens (25%)" in footer
+    assert "Answer: 300 tokens (75%)" in footer

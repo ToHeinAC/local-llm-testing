@@ -31,7 +31,19 @@ In the sidebar:
    "Rescan" refreshes both lists.
 2. Set the prompt, duration-per-model, and (optionally) `-ngl`/`-c`/GPU
    placement for llama.cpp.
+   Tick **Run until final answer** to ignore the duration and let each model
+   finish; its answer then ends with the time it took.
+   Every answer ends with its thinking vs answer token split. The total is
+   the server's exact count; the split is estimated from the streamed chunks
+   (marked `~`), since neither backend reports reasoning tokens separately.
 3. "Run benchmark" — the chart updates live as each model runs.
+
+Every request sends `reasoning_effort: "low"`, so reasoning models still
+think, but at low effort. What "low" does depends on the model:
+- **Qwen3.8 GGUF (llama.cpp)** and **qwen4 (Ollama)**: a real low level.
+- **Gemma 4, qwen3.5**: thinking is only on/off, so "low" just turns it on.
+- **Models that can't think** (e.g. gemma3): Ollama rejects the field, and
+  the app retries without it.
 
 Each model keeps one fixed color across all four chart panels for the rest
 of the session. GPU0 vs GPU1 lines for the same model are distinguished by

@@ -160,3 +160,25 @@ def test_suite_measures_baseline_after_evicting_resident_ollama_models(monkeypat
     assert events[:2] == ["unload", "baseline"], (
         "a model left resident by an earlier run would otherwise inflate the baseline"
     )
+
+
+def test_run_benchmark_until_done_records_elapsed_time(monkeypatch):
+    """With 'run until final answer', the result carries how long the answer took."""
+    from llm_bench.models import ModelConfig
+
+    monkeypatch.setattr(bench, "probe_served_model", lambda _c: None)
+    monkeypatch.setattr(bench.GPUMonitor, "start", lambda self: None)
+    monkeypatch.setattr(bench.GPUMonitor, "stop", lambda self: None)
+    seen = {}
+
+    def fake_stream(config, duration_s, on_token, on_usage=None):
+        seen["duration_s"] = duration_s
+        return []
+
+    monkeypatch.setattr(bench, "stream_completion", fake_stream)
+    config = ModelConfig(name="m", base_url="http://x", model="m", warmup=False)
+    result = bench.run_benchmark(config, duration_s=None)
+
+    assert seen["duration_s"] is None
+    assert result.run_to_completion is True
+    assert result.elapsed_s is not None and result.elapsed_s >= 0

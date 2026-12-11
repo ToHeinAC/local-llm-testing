@@ -86,6 +86,7 @@ def stream_completion(
     duration_s: float | None,
     on_token: Callable[[dict], None] | None = None,
     on_usage: Callable[[dict], None] | None = None,
+    on_finish: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """Streams a chat completion from an OpenAI-compatible endpoint.
 
@@ -93,7 +94,8 @@ def stream_completion(
     llama.cpp server, vLLM and Ollama's OpenAI-compatible endpoint, which
     stream token-by-token). Stops after duration_s even if the model is
     still generating; duration_s=None runs until the model finishes.
-    on_usage receives the server's exact token usage, sent only at the end.
+    on_usage receives the server's exact token usage, sent only at the end;
+    on_finish the finish_reason ("length" = cut off by the context window).
     """
     url = config.base_url.rstrip("/") + "/chat/completions"
     headers = {"Content-Type": "application/json"}
@@ -139,7 +141,10 @@ def stream_completion(
             if chunk.get("usage") and on_usage:
                 on_usage(chunk["usage"])
             # The final usage chunk carries an empty choices list.
-            delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+            choice = (chunk.get("choices") or [{}])[0]
+            if choice.get("finish_reason") and on_finish:
+                on_finish(choice["finish_reason"])
+            delta = choice.get("delta") or {}
             # Reasoning models stream thinking tokens under reasoning_content;
             # they cost the same GPU time, so they count toward throughput.
             content = delta.get("content") or ""

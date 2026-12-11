@@ -171,7 +171,8 @@ def test_run_benchmark_until_done_records_elapsed_time(monkeypatch):
     monkeypatch.setattr(bench.GPUMonitor, "stop", lambda self: None)
     seen = {}
 
-    def fake_stream(config, duration_s, on_token, on_usage=None):
+    def fake_stream(config, duration_s, on_token, on_usage=None, on_finish=None):
+        on_finish("length")
         seen["duration_s"] = duration_s
         return []
 
@@ -182,3 +183,4 @@ def test_run_benchmark_until_done_records_elapsed_time(monkeypatch):
     assert seen["duration_s"] is None
     assert result.run_to_completion is True
     assert result.elapsed_s is not None and result.elapsed_s >= 0
+    assert result.finish_reason == "length"

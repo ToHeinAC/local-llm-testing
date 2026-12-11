@@ -190,3 +190,20 @@ def test_stream_completion_reports_server_token_usage():
     assert post.call_args.kwargs["json"]["stream_options"] == {"include_usage": True}
     assert len(events) == 1
     assert usages == [{"completion_tokens": 7}]
+
+
+def test_stream_completion_reports_finish_reason():
+    """finish_reason "length" means the context window filled up — the model
+    was cut off mid-thought, not finished (qwen4 at ctx 8192)."""
+    lines = [
+        'data: {"choices":[{"delta":{"reasoning":"hm"}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+        "data: [DONE]",
+    ]
+    reasons = []
+    with patch("llm_bench.llm_runner.requests.post", return_value=_sse_response(lines)):
+        stream_completion(
+            ModelConfig(name="x", base_url="http://x", model="m"), duration_s=None, on_finish=reasons.append
+        )
+
+    assert reasons == ["length"]

@@ -33,6 +33,7 @@ class BenchmarkResult:
     gpu_placement: str | None = None   # which GPU(s) llama.cpp actually used
     elapsed_s: float | None = None     # wall time of the timed request
     usage: dict | None = None          # server's exact token usage, if it sent one
+    finish_reason: str | None = None   # "stop" = done, "length" = context window full
 
     @property
     def run_to_completion(self) -> bool:
@@ -111,7 +112,12 @@ def run_benchmark(
         def _on_usage(usage: dict) -> None:
             result.usage = usage
 
-        stream_completion(config, duration_s=duration_s, on_token=_on_token, on_usage=_on_usage)
+        def _on_finish(reason: str) -> None:
+            result.finish_reason = reason
+
+        stream_completion(
+            config, duration_s=duration_s, on_token=_on_token, on_usage=_on_usage, on_finish=_on_finish
+        )
     except Exception as exc:  # noqa: BLE001 - surfaced in result.error, not raised
         result.error = str(exc)
     finally:

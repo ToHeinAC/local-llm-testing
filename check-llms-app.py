@@ -106,9 +106,12 @@ with st.sidebar:
             ),
         )
         ctx = st.number_input(
-            "Context size", value=8192, min_value=512, step=512,
+            "Context size", value=32768 if run_to_answer else 8192, min_value=512, step=512,
+            key=f"ctx::{run_to_answer}",  # each mode keeps its own value
             help="llama.cpp -c, and OLLAMA_CONTEXT_LENGTH on the daemon the app starts. "
-                 "Left to itself Ollama uses the model's maximum, which is not comparable.",
+                 "Left to itself Ollama uses the model's maximum, which is not comparable. "
+                 "Prompt + thinking + answer must fit: a full window cuts the model off, so "
+                 "'Run until final answer' defaults to 32768.",
         )
         ngl = st.number_input(
             "GPU layers (-ngl)", value=999, min_value=0,
@@ -167,10 +170,29 @@ def _with_footer(answer: str, result: BenchmarkResult, live: bool) -> str:
     return f"{answer}\n\n---\n\n{answer_footer(result.token_events, elapsed, result.usage)}"
 
 
+def _warn_if_cut_off(result: BenchmarkResult) -> None:
+    """A model that did not finish on its own: the window filled ("length"),
+    or the server shifted context (dropping the prompt) and the stream ended
+    without any finish signal."""
+    if result.finish_reason == "length":
+        st.warning(
+            f"Cut off: the context window filled up ({(result.usage or {}).get('total_tokens', '?')} "
+            "tokens) before the model finished. Raise **Context size** under Server options."
+        )
+    elif result.run_to_completion and not result.error and result.finish_reason is None:
+        st.warning(
+            f"The stream ended without the model finishing ({len(result.token_events):,} tokens). "
+            "Usually the context window overflowed and the server dropped earlier context, "
+            "including the prompt. Raise **Context size** under Server options."
+        )
+
+
 def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
     reasoning, answer = transcript(result.token_events)
     answer = _with_footer(answer, result, live) if answer else answer
     st.markdown(f"**{name}**" + (" — streaming…" if live else ""))
+    if not live:
+        _warn_if_cut_off(result)
     if answer:
         with st.container(height=400):
             st.markdown(answer)

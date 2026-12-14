@@ -9,6 +9,7 @@ import streamlit as st
 
 from llm_bench.analysis import answer_footer, assign_color, reasoning_share, transcript
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
+from llm_bench.mathfix import display_math
 from llm_bench.placement import PLACEMENT_MODES
 from llm_bench.plotting import make_figure
 from llm_bench.prompts import PRESET_PROMPTS, default_ollama_selection
@@ -195,7 +196,7 @@ def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
         _warn_if_cut_off(result)
     if answer:
         with st.container(height=400):
-            st.markdown(answer)
+            st.markdown(display_math(answer))
         # Copying rendered math duplicates it (θθ); st.code's copy icon gives the source.
         with st.expander("Raw markdown (copy)"):
             st.code(answer, language="markdown", wrap_lines=True)

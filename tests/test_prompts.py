@@ -1,6 +1,5 @@
 from llm_bench.prompts import (
     DEFAULT_OLLAMA_MODELS,
-    MARKDOWN_INSTRUCTION,
     PRESET_PROMPTS,
     default_ollama_selection,
 )
@@ -32,10 +31,13 @@ def test_presets_include_physics_derivations():
     assert any("δ(x − L/2)" in t and "second-order" in t for t in texts)
 
 
-def test_every_preset_requires_markdown_answer():
-    assert "polished markdown" in MARKDOWN_INSTRUCTION
-    assert "streamlit GUI" in MARKDOWN_INSTRUCTION
-    assert all(t.endswith(MARKDOWN_INSTRUCTION) for t in PRESET_PROMPTS.values())
+def test_presets_carry_no_formatting_instructions():
+    """Answers are benchmarked as the models write them; display_math()
+    makes them readable afterwards."""
+    for text in PRESET_PROMPTS.values():
+        assert "markdown" not in text.lower()
+        assert "latex" not in text.lower()
+        assert "streamlit" not in text.lower()
 
 
 def test_presets_include_german_nuclear_law_question():
@@ -47,9 +49,3 @@ def test_presets_include_german_nuclear_law_question():
         )
         for t in texts
     )
-
-
-def test_markdown_instruction_fixes_math_delimiters():
-    assert "$...$" in MARKDOWN_INSTRUCTION
-    assert "$$...$$" in MARKDOWN_INSTRUCTION
-    assert r"\(" in MARKDOWN_INSTRUCTION and r"\[" in MARKDOWN_INSTRUCTION

@@ -1,15 +1,7 @@
 from __future__ import annotations
 
-# Appended to every preset so answers render cleanly in the GUI.
-MARKDOWN_INSTRUCTION = (
-    "\n\nYou must answer in polished markdown such that the answer is displayed "
-    "nicely in the streamlit GUI. Write all math in LaTeX: inline math as $...$, "
-    "display equations as $$...$$ on their own lines. Never use \\( \\) or "
-    "\\[ \\] delimiters."
-)
-
 # Label -> prompt text. The first entry is the app's default.
-_BASE_PROMPTS: dict[str, str] = {
+PRESET_PROMPTS: dict[str, str] = {
     "Story: lighthouse keeper": "Write a detailed short story about a lighthouse keeper.",
     "Math: ABCDE x 4 = EDCBA": (
         "Solve: a 5-digit number ABCDE is multiplied by 4 and gives EDCBA. "
@@ -37,10 +29,6 @@ _BASE_PROMPTS: dict[str, str] = {
         "Ist ein Fass mit 20g und 15g/300kg an Pu-239 ein Kernbrennstoff nach "
         "deutschem Recht?"
     ),
-}
-
-PRESET_PROMPTS: dict[str, str] = {
-    label: text + MARKDOWN_INSTRUCTION for label, text in _BASE_PROMPTS.items()
 }
 
 # Ollama tags preselected in the sidebar when the daemon has them.

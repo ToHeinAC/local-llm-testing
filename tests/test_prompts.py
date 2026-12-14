@@ -47,3 +47,9 @@ def test_presets_include_german_nuclear_law_question():
         )
         for t in texts
     )
+
+
+def test_markdown_instruction_fixes_math_delimiters():
+    assert "$...$" in MARKDOWN_INSTRUCTION
+    assert "$$...$$" in MARKDOWN_INSTRUCTION
+    assert r"\(" in MARKDOWN_INSTRUCTION and r"\[" in MARKDOWN_INSTRUCTION

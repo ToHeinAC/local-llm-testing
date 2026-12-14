@@ -3,7 +3,9 @@ from __future__ import annotations
 # Appended to every preset so answers render cleanly in the GUI.
 MARKDOWN_INSTRUCTION = (
     "\n\nYou must answer in polished markdown such that the answer is displayed "
-    "nicely in the streamlit GUI."
+    "nicely in the streamlit GUI. Write all math in LaTeX: inline math as $...$, "
+    "display equations as $$...$$ on their own lines. Never use \\( \\) or "
+    "\\[ \\] delimiters."
 )
 
 # Label -> prompt text. The first entry is the app's default.

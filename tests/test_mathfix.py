@@ -22,3 +22,17 @@ def test_fenced_code_is_not_converted():
 
 def test_unclosed_delimiter_while_streaming_is_kept():
     assert display_math(r"so \[ x = ") == r"so \[ x = "
+
+
+def test_multiline_display_math_gets_fences_on_own_lines():
+    """remark-math treats text after an opening $$ as meta and only closes on a
+    line that is just $$, so inline-started blocks swallow the rest of the answer."""
+    src = "Sum:\n$$E=\\sum_k a_k\n=\\frac{1}{2}$$ With $k=1$ we get\n$$x\n=1$$"
+    assert display_math(src) == (
+        "Sum:\n$$\nE=\\sum_k a_k\n=\\frac{1}{2}\n$$\n With $k=1$ we get\n$$\nx\n=1\n$$\n"
+    )
+
+
+def test_multiline_display_math_in_code_fence_is_untouched():
+    src = "```\n$$a\nb$$\n```"
+    assert display_math(src) == src

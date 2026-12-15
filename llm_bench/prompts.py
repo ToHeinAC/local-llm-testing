@@ -29,6 +29,32 @@ PRESET_PROMPTS: dict[str, str] = {
         "Ist ein Fass mit 20g und 15g/300kg an Pu-239 ein Kernbrennstoff nach "
         "deutschem Recht?"
     ),
+    "Combinatorics: good permutations of 12": (
+        "Let S be the set of all permutations of {1,…,12}. Call a permutation good if "
+        "it has no three-term monotone subsequence (neither increasing nor decreasing) "
+        "AND no fixed points. Determine |S_good| exactly. Then give a bijective or "
+        "recursive argument for your count, and state the count's relation to Catalan "
+        "numbers."
+    ),
+    "Combinatorics: fixed-point-free permutations of 4": (
+        "How many permutations of {1, 2, 3, 4} have no fixed points and contain "
+        "neither an increasing nor a decreasing subsequence of length 3? List every "
+        "such permutation and prove that your list is complete."
+    ),
+    "Code: asyncio sensor windows with late events": (
+        "Write a Python asyncio service that ingests a stream of (timestamp, sensor_id, "
+        "value) tuples. Late events arrive up to 30 s out of order. It must emit exact "
+        "per-sensor tumbling 10-second window means, plus a numerically stable running "
+        "variance (Welford) that can be merged across shards (Chan et al.). "
+        "Requirements:\n"
+        "1. Watermarking with allowed lateness.\n"
+        "2. Idempotent handling of duplicate events.\n"
+        "3. Bounded memory.\n"
+        "4. A property-based test (Hypothesis) proving that shard-merged variance "
+        "equals single-pass variance within 1e-9 relative error.\n"
+        "Then run a mental trace on a 12-event example with two duplicates and one "
+        "event 31 s late, and show the exact emitted outputs."
+    ),
 }
 
 # Ollama tags preselected in the sidebar when the daemon has them.

@@ -49,3 +49,26 @@ def test_presets_include_german_nuclear_law_question():
         )
         for t in texts
     )
+
+
+def test_presets_include_permutation_and_streaming_questions():
+    texts = list(PRESET_PROMPTS.values())
+    assert any("permutations of {1,…,12}" in t and "Catalan" in t for t in texts)
+    assert any("{1, 2, 3, 4}" in t and "fixed points" in t for t in texts)
+    assert any("asyncio" in t and "Hypothesis" in t and "31 s late" in t for t in texts)
+
+
+def test_presets_leak_no_answer_hints():
+    """Hints live in docs/preset-hints.md, never in the prompt itself."""
+    leaks = ("erdős", "erdos", "szekeres", "watermark =", "δ²", "21978", "boolos")
+    for text in PRESET_PROMPTS.values():
+        for leak in leaks:
+            assert leak not in text.lower()
+
+
+def test_hints_doc_covers_every_preset():
+    from pathlib import Path
+
+    doc = (Path(__file__).parent.parent / "docs" / "preset-hints.md").read_text()
+    for label in PRESET_PROMPTS:
+        assert f"## {label}" in doc

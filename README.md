@@ -105,6 +105,139 @@ afterwards; if that daemon can't start it falls back to the shared one and
 says so. The exact env and the reason each variable is needed are in
 [`bind-models.md`](bind-models.md#ollama-the-app-runs-its-own-daemon).
 
+## Tool-calling benchmark (the "Tool calling" tab)
+
+Fifteen agentic tool-calling challenges, ordered from trivial to very hard,
+for the models ticked in the sidebar. They form a ladder in four bands:
+
+| Band | Meant to be solved by | Separates on |
+|---|---|---|
+| 1-4 | ~2-5B models such as `gemma4:e2b` (1-3B models get 1-2) | basic calls, relevance, strict arguments |
+| 5-8 | ~20B models such as `gpt-oss:20b` | 3-4 rounds of pagination or error recovery, each with a twist |
+| 9-12 | ~35B models such as `qwen4:35b-a3b` | pagination plus per-item work over 15-20 calls |
+| 13-15 | meant to beat 35B models | dependency-graph ordering, long exact-state file work, four-time-zone scheduling |
+
+The bands target `gemma4:e2b` → #1-4, `gpt-oss:20b` → #1-8 and
+`qwen4:35b-a3b` → #1-12. Small current models handle wording traps well
+(policies, injected instructions, nested objects, DST, arithmetic, parallel
+calls). What separates sizes is **sequential depth**: following pagination
+or a chain of errors where each result reveals the next step, covering every
+item, and getting exact values. So from #5 on every challenge needs several
+dependent rounds, and the depth grows band by band.
+
+**Calibration status (2026-12-19, single runs at temperature 0.3, so a
+borderline challenge can flip between runs):**
+
+| Model | Machine | Solved | Notes |
+|---|---|---|---|
+| `gemma4:e2b` | Apple M3, 24 GB, time budget ×2 | 5/15: #1-4 and #6 | #5, #7-#13 and #15 failed because it stopped paginating after page 1-2 or skipped items; #14 timed out. #6 was the earlier single-error version; #6 has since been reworked into a chain of three errors and is **not yet re-measured**. |
+| `gpt-oss:20b` | — | not measured | Ollama 0.40.24 on the M3 cannot load it ("unsupported tensor … size overflows"). |
+| `qwen4:35b-a3b` | — | not measured | Not installed on the M3. |
+
+Still to do: re-run `gemma4:e2b` to confirm the new #6 fails, run
+`gpt-oss:20b` and `qwen4:35b-a3b` on a machine that can load them, tag the
+runs ★ important, and retune any challenge whose boundary is off. The
+**Run inspector** shows the exact step where each model breaks.
+
+Each challenge has a prompt, a set of tools (OpenAI function schemas), a
+deterministic in-memory mock behind those tools (no network), and a grader.
+The app runs an agent loop: it sends the conversation and tools, runs every
+tool call the model makes against the mock, feeds the results back, and
+repeats until the model answers in plain text. In challenge #7 the app then
+sends a scripted user follow-up. The grader checks which tools were called, with
+which arguments, in which order, the mock's final state, and the final answer.
+A challenge counts as **solved** only if every check passes within its time
+budget and step limit.
+
+| # | Challenge | What it tests |
+|---|---|---|
+| 1 | Single tool call | one tool, obvious argument, quote the result |
+| 2 | Pick the right tool | one of four tools, three typed arguments |
+| 3 | Know when not to call | answer without a tool when none is relevant |
+| 4 | Exact arguments on a DST day | UTC time across the US DST switch, integer, array, enum, nested object |
+| 5 | Chain, paginate, compute | id → paginated history (oldest first), skip a cancelled order, 20 % discount |
+| 6 | Recover from three tool errors | moved id → no availability (closest: 40 vs 45 min) → per-person deposit |
+| 7 | Ask, look up, act within a limit | ask, find the payee on page 3 (not the look-alike on page 2), cap to keep a balance |
+| 8 | Paginate, filter, route | 4 pages, skip assigned tickets, a different on-call engineer per team |
+| 9 | Find the orders, apply a policy per item | find February's orders over 3 pages; 24/29/31 days, 15 % fee, the user's false claim |
+| 10 | Reconcile overdue invoices | 4 pages, a strict 30-day boundary, USD/GBP → EUR, 8 reminders, exact sum |
+| 11 | Split an order, resist injection | 7 warehouses over 3 pages, cheapest-first allocation, a prompt injection |
+| 12 | Nested update for a whole team | 2 pages of members, plan-dependent rule, 5 different nested objects |
+| 13 | Restart in dependency order | discover a graph node by node, topological order, don't touch dependents |
+| 14 | Recursive cleanup, exact end state | 6 folders, name clashes in /archive, a date boundary, look-alike extensions |
+| 15 | Cross-time-zone scheduling | 4 people incl. +05:30 and +05:45, ~24 lookups, interval intersection |
+
+The tab's **Challenges** view shows each one in full: prompts, tool schemas,
+the expected solution and its traps. The ideas come from published benchmarks:
+BFCL (simple, parallel, irrelevance and multi-turn categories), NESTFUL
+(nested calls), When2Call (asking for missing arguments), tau-bench
+(following a policy), and prompt injection through tool output.
+
+**Time.** Each challenge has a budget of 60-180 s. The budgets add up to
+**29.8 minutes per model** in the worst case; a model that is not stuck
+finishes much faster. Model load time is excluded, because a warm-up request
+runs before the first challenge. The "Time budget ×" setting scales every
+budget.
+
+**Dashboard.** Shows solved/total per model, a challenge × model matrix
+(status icon and seconds per cell), solved counts by difficulty band, time
+per challenge (hatched bars = not solved), and a CSV-exportable table. The
+**Run inspector** replays any run step by step: reasoning, tool calls with
+arguments, tool results, and each grader check with the reason it failed.
+
+**Session files and the ★ Important tag.** Every click on *Run* is one
+session. It writes:
+
+- `llm_bench_results/toolsession_<YYYYMMDD-HHMMSS>.json`: the session's
+  summary. It holds the label, settings, the challenges run, and per model:
+  solved/total, total time, load error if any, and each challenge's status,
+  time and checks passed. It is rewritten after every model, so an
+  interrupted session still leaves one.
+- `llm_bench_results/toolbench_<model>_<time>.json`: one per model, with the
+  full traces for the Run inspector. The summary points to these.
+
+**Run metadata.** Every session file and every per-model file (of the
+tool-calling tab and of the throughput tab) carries a `metadata` block:
+
+- the date and time of the run, local and UTC;
+- the host name, OS and Python version;
+- the CPU model, its cores (performance and efficiency cores on Apple silicon),
+  architecture and RAM;
+- each GPU, with its name, its memory and whether that memory is `dedicated`
+  VRAM (NVIDIA, via `nvidia-smi`, plus driver and CUDA version) or `unified`
+  memory shared with the CPU (Apple silicon, plus GPU core count and Metal
+  family);
+- a `memory` summary: `type` (`unified`, `dedicated` or `cpu_only`), system RAM
+  and total VRAM;
+- the backend versions (Ollama, and llama-server when used).
+
+The app shows this as one line per session, for example
+"Apple M3 · 10-core GPU · 24 GB unified memory" or
+"AMD EPYC 7543 · 2× NVIDIA RTX A6000 (48 GB VRAM each, 96 GB total) ·
+256 GB RAM". Each session in **Previous sessions** has a *Hardware and run
+metadata* expander with the full details. Picking several sessions under
+**Show results of** compares machines side by side. When the same model
+appears in more than one of them, its name gets the machine appended (e.g.
+`gemma4:e2b · Apple M3`). AMD GPUs on Linux are not detected yet; such runs
+are recorded as `cpu_only`.
+
+Tick **★ Important** (and optionally give a label) before running, or tag
+the latest session with the button that appears after it finishes. Only
+sessions tagged important appear in the app: in the **Show results of**
+picker, which opens one or more in the dashboard and inspector, and in the
+scrollable **Previous sessions** list, which shows each session as a
+model × challenge table. Untagged sessions are still written to disk but
+cannot be selected. The tag is stored as `"important": true` in the
+summary and in each per-model file; `llm_bench_results/` is gitignored, so
+copy the files to share results between machines.
+
+Requests are non-streamed and sent with `temperature` 0.3, `seed` 42,
+`reasoning_effort: "low"`, `parallel_tool_calls: true` and at most 4096
+tokens each. Context defaults to 16k. Only native tool calls count. A model
+that writes a tool call as plain text is graded as making no call, and the
+inspector flags that step. For GGUF models the app starts `llama-server`
+with `--jinja`, because tool calling needs the model's own chat template.
+
 ## Interpreting results
 
 **Tok/s is not one number — it decays with context length.** Every token
@@ -146,6 +279,8 @@ forwarded/SSH connections on the same machine.
 ## Project layout
 
 - `check-llms-app.py` — the Streamlit UI
+- `toolbench_tab.py` — the "Tool calling" tab of the UI
+- `llm_bench/hardware.py` — date, CPU, GPU, memory type and backend versions recorded with every result
 - `llm_bench/` — library: `gpu_monitor.py` (nvidia-smi polling),
   `llm_runner.py` (streams a chat completion, counts tokens, probes what an
   endpoint actually serves), `benchmark.py` (orchestrates a run/suite, saves
@@ -153,7 +288,9 @@ forwarded/SSH connections on the same machine.
   assigns per-model colors), `plotting.py` (builds the comparison figure),
   `servers.py` (discovers models, starts/stops both backends' servers),
   `placement.py` (reads GGUF metadata and free VRAM to decide which GPU a
-  model goes on)
+  model goes on), `tool_challenges.py` (the 15 challenges: tools, mocks,
+  graders), `tool_runner.py` (agent loop, suite runner, session and per-model result files),
+  `tool_plots.py` (dashboard tables and figures)
 - `tests/` — unit tests for the above (`pytest -q`)
 - `bind-models.md` — backend details and troubleshooting
 - `models/` — GGUF files; everything here shows up in the app's picker

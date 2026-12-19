@@ -7,6 +7,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import toolbench_tab
 from llm_bench.analysis import answer_footer, assign_color, reasoning_share, transcript
 from llm_bench.benchmark import RESULTS_DIR, BenchmarkResult, run_managed_suite
 from llm_bench.mathfix import display_math
@@ -81,6 +82,7 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
+    st.caption("Throughput & GPU tab")
     preset = st.selectbox("Test question", options=list(PRESET_PROMPTS))
     # Keyed per preset: switching presets loads its text, edits stick per preset.
     prompt = st.text_area("Prompt", value=PRESET_PROMPTS[preset], key=f"prompt::{preset}")
@@ -136,145 +138,153 @@ specs = [
 for spec in specs:
     assign_color(st.session_state.model_colors, spec.name)
 
-st.title("Check LLMs — GPU & Throughput Benchmark")
-st.caption(
-    "Starts one model at a time, benchmarks it with the GPU to itself, then shuts it down. "
-    "See bind-models.md for backend details."
-)
+st.title("Check LLMs")
+tab_throughput, tab_tools = st.tabs(["Throughput & GPU", "Tool calling"])
 
-if specs:
-    st.write("**Queued:** " + " · ".join(f"`{s.name}`" for s in specs))
+with tab_tools:
+    toolbench_tab.render(
+        chosen_gguf, chosen_ollama, int(ngl), placement, llama_binary, st.session_state.model_colors,
+    )
 
-run_clicked = st.button("Run benchmark", type="primary", disabled=not specs)
+with tab_throughput:
+    st.caption(
+        "Starts one model at a time, benchmarks it with the GPU to itself, then shuts it down. "
+        "See bind-models.md for backend details."
+    )
 
-chart_placeholder = st.empty()
-status_placeholder = st.empty()
-answers_placeholder = st.empty()
+    if specs:
+        st.write("**Queued:** " + " · ".join(f"`{s.name}`" for s in specs))
 
+    run_clicked = st.button("Run benchmark", type="primary", disabled=not specs)
 
-def render_answers(results: dict[str, BenchmarkResult], streaming: str | None = None) -> None:
-    """Each model's answer; while it has none, its reasoning so far as a
-    preliminary result."""
-    with answers_placeholder.container():
-        if results:
-            st.subheader("Answers")
-        for name, result in results.items():
-            render_answer(name, result, live=name == streaming)
+    chart_placeholder = st.empty()
+    status_placeholder = st.empty()
+    answers_placeholder = st.empty()
 
 
-def _with_footer(answer: str, result: BenchmarkResult, live: bool) -> str:
-    """A finished answer ends with its thinking/answer token split, plus its
-    generation time in run-until-answer mode."""
-    if live:
-        return answer
-    elapsed = result.elapsed_s if result.run_to_completion else None
-    return f"{answer}\n\n---\n\n{answer_footer(result.token_events, elapsed, result.usage)}"
+    def render_answers(results: dict[str, BenchmarkResult], streaming: str | None = None) -> None:
+        """Each model's answer; while it has none, its reasoning so far as a
+        preliminary result."""
+        with answers_placeholder.container():
+            if results:
+                st.subheader("Answers")
+            for name, result in results.items():
+                render_answer(name, result, live=name == streaming)
 
 
-def _warn_if_cut_off(result: BenchmarkResult) -> None:
-    """A model that did not finish on its own: the window filled ("length"),
-    or the server shifted context (dropping the prompt) and the stream ended
-    without any finish signal."""
-    if result.finish_reason == "length":
-        st.warning(
-            f"Cut off: the context window filled up ({(result.usage or {}).get('total_tokens', '?')} "
-            "tokens) before the model finished. Raise **Context size** under Server options."
-        )
-    elif result.run_to_completion and not result.error and result.finish_reason is None:
-        st.warning(
-            f"The stream ended without the model finishing ({len(result.token_events):,} tokens). "
-            "Usually the context window overflowed and the server dropped earlier context, "
-            "including the prompt. Raise **Context size** under Server options."
-        )
+    def _with_footer(answer: str, result: BenchmarkResult, live: bool) -> str:
+        """A finished answer ends with its thinking/answer token split, plus its
+        generation time in run-until-answer mode."""
+        if live:
+            return answer
+        elapsed = result.elapsed_s if result.run_to_completion else None
+        return f"{answer}\n\n---\n\n{answer_footer(result.token_events, elapsed, result.usage)}"
 
 
-def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
-    reasoning, answer = transcript(result.token_events)
-    answer = _with_footer(answer, result, live) if answer else answer
-    st.markdown(f"**{name}**" + (" — streaming…" if live else ""))
-    if not live:
-        _warn_if_cut_off(result)
-    if answer:
-        with st.container(height=400):
-            st.markdown(display_math(answer))
-        # Copying rendered math duplicates it (θθ); st.code's copy icon gives the source.
-        with st.expander("Raw markdown (copy)"):
-            st.code(answer, language="markdown", wrap_lines=True)
-        if reasoning:
-            with st.expander(f"Reasoning ({len(reasoning):,} chars)"):
+    def _warn_if_cut_off(result: BenchmarkResult) -> None:
+        """A model that did not finish on its own: the window filled ("length"),
+        or the server shifted context (dropping the prompt) and the stream ended
+        without any finish signal."""
+        if result.finish_reason == "length":
+            st.warning(
+                f"Cut off: the context window filled up ({(result.usage or {}).get('total_tokens', '?')} "
+                "tokens) before the model finished. Raise **Context size** under Server options."
+            )
+        elif result.run_to_completion and not result.error and result.finish_reason is None:
+            st.warning(
+                f"The stream ended without the model finishing ({len(result.token_events):,} tokens). "
+                "Usually the context window overflowed and the server dropped earlier context, "
+                "including the prompt. Raise **Context size** under Server options."
+            )
+
+
+    def render_answer(name: str, result: BenchmarkResult, live: bool) -> None:
+        reasoning, answer = transcript(result.token_events)
+        answer = _with_footer(answer, result, live) if answer else answer
+        st.markdown(f"**{name}**" + (" — streaming…" if live else ""))
+        if not live:
+            _warn_if_cut_off(result)
+        if answer:
+            with st.container(height=400):
+                st.markdown(display_math(answer))
+            # Copying rendered math duplicates it (θθ); st.code's copy icon gives the source.
+            with st.expander("Raw markdown (copy)"):
+                st.code(answer, language="markdown", wrap_lines=True)
+            if reasoning:
+                with st.expander(f"Reasoning ({len(reasoning):,} chars)"):
+                    st.text(reasoning)
+        elif reasoning:
+            st.info("No answer yet — preliminary result: the model's reasoning so far.")
+            with st.container(height=400):
                 st.text(reasoning)
-    elif reasoning:
-        st.info("No answer yet — preliminary result: the model's reasoning so far.")
-        with st.container(height=400):
-            st.text(reasoning)
-    else:
-        st.caption("No text streamed.")
+        else:
+            st.caption("No text streamed.")
 
-if run_clicked:
-    st.session_state.results = {}
-    st.session_state._last_render = 0.0
+    if run_clicked:
+        st.session_state.results = {}
+        st.session_state._last_render = 0.0
 
-    def on_status(message: str) -> None:
-        status_placeholder.info(message)
+        def on_status(message: str) -> None:
+            status_placeholder.info(message)
 
-    def on_token_update(name: str, result: BenchmarkResult) -> None:
-        now = time.monotonic()
-        if now - st.session_state._last_render < 0.5:
-            return
-        st.session_state._last_render = now
-        st.session_state.results[name] = result
+        def on_token_update(name: str, result: BenchmarkResult) -> None:
+            now = time.monotonic()
+            if now - st.session_state._last_render < 0.5:
+                return
+            st.session_state._last_render = now
+            st.session_state.results[name] = result
+            chart_placeholder.plotly_chart(
+                make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
+            )
+            render_answers(st.session_state.results, streaming=name)
+
+        try:
+            results = run_managed_suite(
+                specs,
+                duration_s=None if run_to_answer else duration_s,
+                poll_interval_s=poll_interval_s,
+                llama_binary=Path(llama_binary) if llama_binary else None,
+                log_dir=RESULTS_DIR,
+                prompt=prompt,
+                on_token_update=on_token_update,
+                on_status=on_status,
+            )
+        finally:
+            stop_all_servers()
+
+        for r in results:
+            st.session_state.results[r.model_name] = r
+            if r.error:
+                st.error(f"**{r.model_name}** failed: {r.error}")
+            if r.gpu_cleanup_warning:
+                st.warning(
+                    f"**{r.model_name}**: {r.gpu_cleanup_warning}. Something outside this run is holding VRAM — "
+                    f"treat the next model's memory figure as contaminated."
+                )
+
+        for r in results:
+            if r.gpu_placement:
+                st.caption(f"{r.model_name} — GPU placement: {r.gpu_placement}")
+
+        for r in results:
+            share = reasoning_share(r.token_events)
+            if share >= 0.99 and not run_to_answer:
+                st.warning(
+                    f"**{r.model_name}**: every streamed token was *reasoning* — it thought for the whole "
+                    f"{duration_s}s window and never reached its answer. That tok/s is thinking throughput; "
+                    f"raise the duration to also capture answer tokens."
+                )
+            elif share > 0:
+                st.caption(f"{r.model_name}: {share:.0%} of streamed tokens were reasoning tokens.")
+
+        if not any(r.error for r in results):
+            status_placeholder.success(f"Done. Results saved under {RESULTS_DIR}/")
         chart_placeholder.plotly_chart(
             make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
         )
-        render_answers(st.session_state.results, streaming=name)
-
-    try:
-        results = run_managed_suite(
-            specs,
-            duration_s=None if run_to_answer else duration_s,
-            poll_interval_s=poll_interval_s,
-            llama_binary=Path(llama_binary) if llama_binary else None,
-            log_dir=RESULTS_DIR,
-            prompt=prompt,
-            on_token_update=on_token_update,
-            on_status=on_status,
+        render_answers(st.session_state.results)
+    elif st.session_state.results:
+        chart_placeholder.plotly_chart(
+            make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
         )
-    finally:
-        stop_all_servers()
-
-    for r in results:
-        st.session_state.results[r.model_name] = r
-        if r.error:
-            st.error(f"**{r.model_name}** failed: {r.error}")
-        if r.gpu_cleanup_warning:
-            st.warning(
-                f"**{r.model_name}**: {r.gpu_cleanup_warning}. Something outside this run is holding VRAM — "
-                f"treat the next model's memory figure as contaminated."
-            )
-
-    for r in results:
-        if r.gpu_placement:
-            st.caption(f"{r.model_name} — GPU placement: {r.gpu_placement}")
-
-    for r in results:
-        share = reasoning_share(r.token_events)
-        if share >= 0.99 and not run_to_answer:
-            st.warning(
-                f"**{r.model_name}**: every streamed token was *reasoning* — it thought for the whole "
-                f"{duration_s}s window and never reached its answer. That tok/s is thinking throughput; "
-                f"raise the duration to also capture answer tokens."
-            )
-        elif share > 0:
-            st.caption(f"{r.model_name}: {share:.0%} of streamed tokens were reasoning tokens.")
-
-    if not any(r.error for r in results):
-        status_placeholder.success(f"Done. Results saved under {RESULTS_DIR}/")
-    chart_placeholder.plotly_chart(
-        make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
-    )
-    render_answers(st.session_state.results)
-elif st.session_state.results:
-    chart_placeholder.plotly_chart(
-        make_figure(st.session_state.results, st.session_state.model_colors), width="stretch"
-    )
-    render_answers(st.session_state.results)
+        render_answers(st.session_state.results)

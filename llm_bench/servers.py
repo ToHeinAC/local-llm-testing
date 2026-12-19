@@ -342,6 +342,7 @@ class ManagedModelSpec:
     ngl: int = 999
     ctx: int = 8192
     placement: str = "auto"   # "auto" | "single" | "split"; see placement.py
+    extra_args: list[str] = field(default_factory=list)   # llama-server only, e.g. ["--jinja"]
 
 
 def plan_llamacpp_placement(spec: ManagedModelSpec, llama_binary: Path) -> Placement:
@@ -392,6 +393,7 @@ def managed_endpoint(
             return LlamaServer(
                 binary=Path(llama_binary), model_path=Path(spec.ref), port=free_port(),
                 ngl=spec.ngl, ctx=spec.ctx, log_path=log_path, devices=devices,
+                extra_args=list(spec.extra_args),
             )
 
         server = build(placement.devices)

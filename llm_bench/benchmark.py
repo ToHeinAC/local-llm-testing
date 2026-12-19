@@ -34,12 +34,16 @@ class BenchmarkResult:
     elapsed_s: float | None = None     # wall time of the timed request
     usage: dict | None = None          # server's exact token usage, if it sent one
     finish_reason: str | None = None   # "stop" = done, "length" = context window full
+    metadata: dict | None = None       # date, machine, CPU, GPU(s), memory, backend versions
 
     @property
     def run_to_completion(self) -> bool:
         return self.duration_s is None
 
     def save(self, results_dir: Path = RESULTS_DIR) -> Path:
+        if self.metadata is None:
+            from .hardware import run_metadata
+            self.metadata = run_metadata()
         results_dir.mkdir(parents=True, exist_ok=True)
         path = results_dir / f"{_safe_filename(self.model_name)}_{int(self.started_at)}.json"
         path.write_text(json.dumps(asdict(self), indent=2))
@@ -187,6 +191,8 @@ def run_managed_suite(
             # is a truer floor than the reading taken before the suite began.
             baseline = {g: min(b, used.get(g, b)) for g, b in baseline.items()}
 
+        from .hardware import run_metadata
+        result.metadata = run_metadata(llama_binary)
         result.save()
         results.append(result)
 

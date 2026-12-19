@@ -1,0 +1,275 @@
+import json
+
+import pytest
+
+from llm_bench import tool_runner
+from llm_bench.tool_challenges import CHALLENGES
+from llm_bench.tool_plots import results_df, results_matrix, solved_bars, summary_df, time_bars
+from llm_bench.tool_runner import (
+    ChallengeResult,
+    ToolBenchRun,
+    ToolBenchSettings,
+    ToolBenchSession,
+    ToolChatClient,
+    load_sessions,
+    parse_arguments,
+    run_challenge,
+    set_session_important,
+    split_reasoning,
+)
+
+
+class FakeResponse:
+    def __init__(self, status=200, body=None, text=""):
+        self.status_code = status
+        self.ok = status < 400
+        self._body = body or {}
+        self.text = text or json.dumps(self._body)
+
+    def json(self):
+        return self._body
+
+    def close(self):
+        pass
+
+
+def test_parse_arguments_accepts_strings_objects_and_empty():
+    assert parse_arguments('{"city": "Paris"}') == ({"city": "Paris"}, '{"city": "Paris"}')
+    assert parse_arguments({"city": "Paris"})[0] == {"city": "Paris"}
+    assert parse_arguments("")[0] == {}
+    assert parse_arguments("{city: Paris")[0] is None      # invalid JSON
+    assert parse_arguments("[1, 2]")[0] is None            # not an object
+
+
+def test_split_reasoning_reads_both_backends_and_think_tags():
+    assert split_reasoning({"content": "hi", "reasoning_content": "hmm"}) == ("hi", "hmm")
+    assert split_reasoning({"content": "hi", "reasoning": "hmm"}) == ("hi", "hmm")
+    assert split_reasoning({"content": "<think>hmm</think>\nhi"}) == ("hi", "hmm")
+    assert split_reasoning({"content": None}) == ("", "")
+
+
+def test_client_drops_reasoning_effort_once_rejected(monkeypatch):
+    payloads = []
+    replies = [FakeResponse(400, text='"gemma3:4b" does not support thinking'),
+               FakeResponse(200, {"choices": []}), FakeResponse(200, {"choices": []})]
+
+    def fake_post(url, headers, json, timeout):
+        payloads.append(dict(json))
+        return replies.pop(0)
+
+    monkeypatch.setattr(tool_runner.requests, "post", fake_post)
+    client = ToolChatClient("http://x/v1", "m", ToolBenchSettings())
+    client.complete([], [], 10)
+    client.complete([], [], 10)
+    assert "reasoning_effort" in payloads[0]
+    assert "reasoning_effort" not in payloads[1] and "reasoning_effort" not in payloads[2]
+    assert payloads[1]["tools"] == [] and payloads[1]["stream"] is False
+
+
+def test_client_raises_on_http_error(monkeypatch):
+    monkeypatch.setattr(tool_runner.requests, "post",
+                        lambda *a, **k: FakeResponse(500, {"error": {"message": "boom"}}))
+    with pytest.raises(RuntimeError, match="boom"):
+        ToolChatClient("http://x/v1", "m", ToolBenchSettings(reasoning_effort=None)).complete([], [], 10)
+
+
+class LoopingClient:
+    """Calls the same tool forever."""
+
+    def complete(self, messages, tools, timeout_s):
+        call = {"id": "c", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+        return {"choices": [{"message": {"content": "", "tool_calls": [call]}}]}
+
+
+def test_step_limit_ends_a_looping_model():
+    result = run_challenge(LoopingClient(), CHALLENGES[0])
+    assert result.status == "failed"
+    assert result.steps == CHALLENGES[0].max_steps
+    assert "step limit" in result.error
+
+
+def test_tool_results_are_fed_back_with_matching_ids():
+    seen = []
+
+    class Client:
+        def complete(self, messages, tools, timeout_s):
+            seen.append(list(messages))
+            if len(seen) == 1:
+                call = {"id": "abc", "type": "function",
+                        "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+                return {"choices": [{"message": {"content": "", "tool_calls": [call]}}]}
+            return {"choices": [{"message": {"content": "17 °C"}}]}
+
+    result = run_challenge(Client(), CHALLENGES[0])
+    assert result.passed
+    tool_msg = seen[1][-1]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "abc"
+    assert json.loads(tool_msg["content"])["temperature_c"] == 17
+    assert seen[1][-2]["tool_calls"][0]["id"] == "abc"
+
+
+def test_invalid_json_arguments_are_answered_with_an_error():
+    class Client:
+        calls = 0
+
+        def complete(self, messages, tools, timeout_s):
+            Client.calls += 1
+            if Client.calls == 1:
+                call = {"id": "x", "type": "function", "function": {"name": "get_weather", "arguments": "{city"}}
+                return {"choices": [{"message": {"content": "", "tool_calls": [call]}}]}
+            return {"choices": [{"message": {"content": "sorry"}}]}
+
+    result = run_challenge(Client(), CHALLENGES[0])
+    call = result.trace[-2]["tool_calls"][0]
+    assert call["failed"] and call["arguments"] is None
+    assert not result.passed
+
+
+def test_text_tool_call_is_flagged():
+    class Client:
+        def complete(self, messages, tools, timeout_s):
+            return {"choices": [{"message": {"content": '<tool_call>{"name": "get_weather"}</tool_call>'}}]}
+
+    result = run_challenge(Client(), CHALLENGES[0])
+    assert "written as text" in result.trace[-1]["note"]
+
+
+def _result(number, status="passed", elapsed=3.0):
+    return ChallengeResult(challenge_id=CHALLENGES[number - 1].id, number=number, title=CHALLENGES[number - 1].title,
+                           status=status, checks=[{"label": "x", "ok": status == "passed", "detail": ""}],
+                           elapsed_s=elapsed, steps=2, tool_calls=1, completion_tokens=50, trace=[])
+
+
+def test_run_save_and_load_round_trip(tmp_path):
+    run = ToolBenchRun(model_name="LiquidAI/lfm:latest", started_at=1_800_000_000, settings={"time_scale": 1.0},
+                       results=[_result(1), _result(2, "timeout")])
+    path = run.save(tmp_path)
+    assert path.name.startswith("toolbench_") and "/" not in path.name
+    again = ToolBenchRun.from_dict(json.loads(path.read_text()))
+    assert again.solved == 1 and again.results[1].status == "timeout"
+    assert again.total_s == pytest.approx(6.0)
+
+
+def test_old_run_files_without_tags_still_load(tmp_path):
+    data = json.loads(json.dumps(tool_runner.asdict(ToolBenchRun("m", 0, {}, [_result(1)]))))
+    del data["important"], data["session_id"]
+    assert ToolBenchRun.from_dict(data).important is False
+
+
+def _session_with(tmp_path, important, label="", started=1_800_000_000.0):
+    session = ToolBenchSession(session_id=f"s{int(started)}", started_at=started, important=important, label=label)
+    run = ToolBenchRun("gemma", started, {}, [_result(1), _result(2, "failed", 9.5)],
+                       session_id=session.session_id, important=important)
+    run.save(tmp_path)
+    session.add_run(run)
+    return session.save(tmp_path), session
+
+
+def test_session_summarizes_each_model(tmp_path):
+    path, _ = _session_with(tmp_path, important=True, label="baseline")
+    loaded = json.loads(path.read_text())
+    assert path.name.startswith("toolsession_")
+    assert loaded["important"] is True and loaded["label"] == "baseline"
+    (model,) = loaded["models"]
+    assert model["solved"] == 1 and model["run"] == 2 and model["total_s"] == 12.5
+    assert [c["status"] for c in model["challenges"]] == ["passed", "failed"]
+    assert (tmp_path / model["detail_file"]).exists()
+
+
+def test_only_important_sessions_are_listed(tmp_path):
+    _session_with(tmp_path, important=False, started=1_800_000_000.0)
+    _session_with(tmp_path, important=True, started=1_800_000_100.0)
+    _session_with(tmp_path, important=True, started=1_800_000_200.0)
+    (tmp_path / "toolsession_broken.json").write_text("{not json")
+    listed = load_sessions(tmp_path)
+    assert [s.started_at for _, s in listed] == [1_800_000_200.0, 1_800_000_100.0]   # newest first
+    assert len(load_sessions(tmp_path, important_only=False)) == 3
+
+
+def test_tagging_a_session_retags_its_detail_files(tmp_path):
+    path, session = _session_with(tmp_path, important=False)
+    assert not load_sessions(tmp_path)
+    set_session_important(path, True)
+    assert len(load_sessions(tmp_path)) == 1
+    detail = json.loads((tmp_path / session.models[0]["detail_file"]).read_text())
+    assert detail["important"] is True
+    runs = load_sessions(tmp_path)[0][1].load_runs(tmp_path)
+    assert runs["gemma"].important and runs["gemma"].solved == 1
+
+
+def test_dashboard_tables_and_figures_build():
+    runs = {
+        "small": ToolBenchRun("small", 0, {}, [_result(1), _result(2, "failed"), _result(3, "error")]),
+        "big": ToolBenchRun("big", 0, {}, [_result(n) for n in range(1, 13)] + [_result(13, "timeout")]),
+    }
+    summary = summary_df(runs).set_index("model")
+    assert summary.loc["big", "solved"] == 12 and summary.loc["small", "errors"] == 1
+    assert len(results_df(runs)) == 16
+    colors = {"small": "#4C78A8", "big": "#F58518"}
+    for fig in (results_matrix(runs), solved_bars(runs, colors), time_bars(runs, colors)):
+        assert fig.data
+
+
+def test_suite_skips_a_model_that_fails_to_load(monkeypatch, tmp_path):
+    import contextlib
+
+    from llm_bench import servers
+    from llm_bench.servers import ManagedModelSpec
+
+    @contextlib.contextmanager
+    def fake_endpoint(spec, **kwargs):
+        yield "http://x/v1", spec.ref
+
+    def failing_warmup(config, timeout):
+        response = tool_runner.requests.Response()
+        response.status_code = 500
+        response._content = b'{"error": {"message": "unsupported tensor size overflows"}}'
+        raise tool_runner.requests.HTTPError("500", response=response)
+
+    monkeypatch.setattr(servers, "managed_endpoint", fake_endpoint)
+    monkeypatch.setattr(tool_runner, "warmup_request", failing_warmup)
+    monkeypatch.setattr(tool_runner, "_gpu_mem_used_gb", lambda: {})
+    seen = []
+    runs = tool_runner.run_tool_suite([ManagedModelSpec(name="m", kind="llamacpp", ref="m.gguf")],
+                                      on_result=lambda name, r: seen.append(r), results_dir=tmp_path)
+    assert not seen and runs[0].results == []
+    assert "failed to load" in runs[0].error and "size overflows" in runs[0].error
+    (session,) = [s for _, s in load_sessions(tmp_path, important_only=False)]
+    assert session.models[0]["error"] == runs[0].error       # the failure is in the summary too
+
+
+def test_suite_writes_a_tagged_session_summary(monkeypatch, tmp_path):
+    import contextlib
+
+    from llm_bench import servers
+    from llm_bench.servers import ManagedModelSpec
+
+    @contextlib.contextmanager
+    def fake_endpoint(spec, **kwargs):
+        yield "http://x/v1", spec.ref
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def complete(self, messages, tools, timeout_s):
+            return {"choices": [{"message": {"content": "Canberra"}}]}
+
+    monkeypatch.setattr(servers, "managed_endpoint", fake_endpoint)
+    monkeypatch.setattr(tool_runner, "warmup_request", lambda config, timeout: None)
+    monkeypatch.setattr(tool_runner, "probe_served_model", lambda config: None)
+    monkeypatch.setattr(tool_runner, "ToolChatClient", Client)
+    monkeypatch.setattr(tool_runner, "_gpu_mem_used_gb", lambda: {})
+    session = ToolBenchSession.new(important=True, label="night run")
+    specs = [ManagedModelSpec(name=n, kind="ollama", ref=n) for n in ("a", "b")]
+    runs = tool_runner.run_tool_suite(specs, [CHALLENGES[2]], session=session, results_dir=tmp_path)
+
+    (listed,) = [s for _, s in load_sessions(tmp_path)]
+    assert listed.label == "night run" and listed.finished_at is not None
+    assert [m["model_name"] for m in listed.models] == ["a", "b"]
+    assert all(m["solved"] == 1 for m in listed.models)
+    assert all(r.important and r.session_id == session.session_id for r in runs)
+    assert listed.metadata["memory"]["type"] in ("unified", "dedicated", "cpu_only")
+    assert all(r.metadata and r.metadata["recorded_at"] for r in runs)
+    assert all(m["started_at"] for m in listed.models)
+    assert set(listed.load_runs(tmp_path)) == {"a", "b"}

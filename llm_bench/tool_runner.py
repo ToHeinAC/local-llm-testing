@@ -198,6 +198,21 @@ def load_sessions(results_dir: Path = RESULTS_DIR, important_only: bool = True) 
     return sorted(sessions, key=lambda item: item[1].started_at, reverse=True)
 
 
+def latest_runs(results_dir: Path = RESULTS_DIR) -> dict[str, ToolBenchRun]:
+    """The newest run with results for every model on disk, from any session
+    (tagged important or not). Unreadable files are skipped."""
+    latest: dict[str, ToolBenchRun] = {}
+    for path in Path(results_dir).glob(f"{FILE_PREFIX}*.json"):
+        try:
+            run = ToolBenchRun.from_dict(json.loads(path.read_text()))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+        current = latest.get(run.model_name)
+        if run.results and (current is None or run.started_at > current.started_at):
+            latest[run.model_name] = run
+    return dict(sorted(latest.items()))
+
+
 def set_session_important(path: Path, important: bool) -> ToolBenchSession:
     """Re-tags a session file and every per-model file it lists."""
     path = Path(path)

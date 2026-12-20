@@ -19,12 +19,15 @@ from llm_bench.tool_runner import (
     ToolBenchRun,
     ToolBenchSession,
     ToolBenchSettings,
+    latest_runs,
     load_sessions,
     run_tool_suite,
     set_session_important,
 )
 
 CURRENT = "current"
+LATEST_VIEW = "Latest result per model"
+VIEWS = ["Sessions", LATEST_VIEW]
 
 
 def _state() -> None:
@@ -75,7 +78,13 @@ def render(
     progress_box = st.empty()
     tag_box = st.empty()
     sessions = load_sessions(RESULTS_DIR)
-    sources = _source_selector(sessions)
+    view = st.radio("Show", VIEWS, horizontal=True, key="tb_view",
+                    help="Sessions: whole benchmark runs. Latest result per model: each model's newest "
+                         "run on disk, from any session, tagged or not.")
+    if view == LATEST_VIEW:
+        sources, latest_names = [], _latest_selector()
+    else:
+        sources, latest_names = _source_selector(sessions), []
     tab_dash, tab_inspect, tab_sessions, tab_catalogue = st.tabs(
         ["Dashboard", "Run inspector", "Previous sessions", "Challenges"])
     with tab_dash:
@@ -96,7 +105,7 @@ def render(
         sources = [CURRENT, *[x for x in sources if x != CURRENT]]   # always show what just ran
 
     _render_session_tag(tag_box)
-    runs = _runs_for(sources, model_colors)
+    runs = _latest_for(latest_names, model_colors) if view == LATEST_VIEW else _runs_for(sources, model_colors)
     with dash_box.container():
         _render_dashboard(runs, model_colors)
     with tab_inspect:
@@ -224,6 +233,27 @@ def _source_selector(sessions: list[tuple[Path, ToolBenchSession]]) -> list[str]
         "Show results of", options=[CURRENT, *by_path], default=[CURRENT], format_func=label, key="tb_source",
         help="Only sessions tagged ★ important are listed. Pick several to compare them; when the same model "
              "appears in more than one, its name gets the machine (and date) appended.")
+
+
+def _latest_selector() -> list[str]:
+    """Models whose newest saved run the dashboard and inspector show."""
+    latest = latest_runs(RESULTS_DIR)
+
+    def label(name: str) -> str:
+        run = latest[name]
+        return (f"{name} — reasoning {run.settings.get('reasoning_effort') or 'off'} — "
+                f"{datetime.fromtimestamp(run.started_at):%Y-%m-%d %H:%M} — {run.solved}/{len(run.results)} solved")
+
+    return st.multiselect("Models", options=list(latest), default=list(latest), format_func=label,
+                          key="tb_latest_models")
+
+
+def _latest_for(names: list[str], model_colors: dict[str, str]) -> dict[str, ToolBenchRun]:
+    latest = latest_runs(RESULTS_DIR)                # re-read: a run may have just finished
+    runs = {name: latest[name] for name in names if name in latest}
+    for name in runs:
+        assign_color(model_colors, name)
+    return runs
 
 
 def _runs_for(sources: list[str], model_colors: dict[str, str]) -> dict[str, ToolBenchRun]:
@@ -365,7 +395,9 @@ def _render_dashboard(runs: dict[str, ToolBenchRun], model_colors: dict[str, str
                     extra.append(f"{row['timeouts']} timed out")
                 if row["errors"]:
                     extra.append(f"{row['errors']} errors")
-                st.caption(f"{row['total_min']:.1f} min total · {row['avg_s']:.0f} s per challenge"
+                effort = runs[row["model"]].settings.get("reasoning_effort") or "off"
+                st.caption(f"{row['total_min']:.1f} min total · {row['avg_s']:.0f} s per challenge · "
+                           f"reasoning {effort}"
                            + (" · " + ", ".join(extra) if extra else ""))
 
     left, right = st.columns([3, 2])

@@ -11,6 +11,7 @@ from llm_bench.tool_runner import (
     ToolBenchSettings,
     ToolBenchSession,
     ToolChatClient,
+    latest_runs,
     load_sessions,
     parse_arguments,
     run_challenge,
@@ -184,6 +185,17 @@ def test_only_important_sessions_are_listed(tmp_path):
     listed = load_sessions(tmp_path)
     assert [s.started_at for _, s in listed] == [1_800_000_200.0, 1_800_000_100.0]   # newest first
     assert len(load_sessions(tmp_path, important_only=False)) == 3
+
+
+def test_latest_runs_keeps_newest_run_with_results_per_model(tmp_path):
+    ToolBenchRun("gemma", 100, {"reasoning_effort": "low"}, [_result(1)]).save(tmp_path)
+    ToolBenchRun("gemma", 200, {"reasoning_effort": "high"}, [_result(1, "failed")]).save(tmp_path)
+    ToolBenchRun("gemma", 300, {}, [], error="could not load").save(tmp_path)    # no results: skipped
+    ToolBenchRun("qwen", 150, {}, [_result(1)]).save(tmp_path)
+    (tmp_path / "toolbench_broken_1.json").write_text("{not json")
+    latest = latest_runs(tmp_path)
+    assert sorted(latest) == ["gemma", "qwen"]
+    assert latest["gemma"].started_at == 200 and latest["gemma"].settings["reasoning_effort"] == "high"
 
 
 def test_tagging_a_session_retags_its_detail_files(tmp_path):

@@ -45,7 +45,7 @@ def render(
 ) -> None:
     _state()
     st.caption(
-        "Fifteen agentic tool-calling challenges, from trivial to very hard, each with mock tools and an "
+        "Twenty agentic tool-calling challenges, from trivial to beyond today's local models, each with mock tools and an "
         "automatic grader. Each model selected in the sidebar is started alone, runs all chosen challenges, "
         "then is shut down. Browse the challenges in the **Challenges** tab below."
     )
@@ -135,8 +135,8 @@ def _settings_form() -> tuple[ToolBenchSettings, list[Challenge], int]:
                  "16k holds the longest ones.")
         time_scale = col4.number_input(
             "Time budget ×", 0.25, 4.0, 1.0, 0.25, key="tb_scale",
-            help=f"Scales every challenge's time budget (60-180 s, {total_time_budget_s() / 60:.1f} min for "
-                 "all 15). A challenge that runs out of time counts as not solved.")
+            help=f"Scales every challenge's time budget (60-300 s, {total_time_budget_s() / 60:.1f} min for "
+                 f"all {len(CHALLENGES)}). A challenge that runs out of time counts as not solved.")
         reasoning = col5.selectbox(
             "Reasoning effort", REASONING_OPTIONS, index=REASONING_OPTIONS.index("low"), key="tb_reasoning",
             help="Sent as reasoning_effort on every request. 'off' sends none (the model's own default). "
@@ -406,7 +406,7 @@ def _render_dashboard(runs: dict[str, ToolBenchRun], model_colors: dict[str, str
     with right:
         st.markdown("**Solved by difficulty band**")
         bands = {"1-4 (~2-5B)": range(1, 5), "5-8 (~20B)": range(5, 9), "9-12 (~35B)": range(9, 13),
-                 "13-15 (beyond)": range(13, 16)}
+                 "13-15 (beyond)": range(13, 16), "16-20 (frontier)": range(16, 21)}
         rows = []
         for name, run in runs.items():
             row = {"model": name}

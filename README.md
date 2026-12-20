@@ -107,8 +107,8 @@ says so. The exact env and the reason each variable is needed are in
 
 ## Tool-calling benchmark (the "Tool calling" tab)
 
-Fifteen agentic tool-calling challenges, ordered from trivial to very hard,
-for the models ticked in the sidebar. They form a ladder in four bands:
+Twenty agentic tool-calling challenges, ordered from trivial to beyond today's
+local models, for the models ticked in the sidebar. They form a ladder in five bands:
 
 | Band | Meant to be solved by | Separates on |
 |---|---|---|
@@ -116,6 +116,7 @@ for the models ticked in the sidebar. They form a ladder in four bands:
 | 5-8 | ~20B models such as `gpt-oss:20b` | 3-4 rounds of pagination or error recovery, each with a twist |
 | 9-12 | ~35B models such as `qwen4:35b-a3b` | pagination plus per-item work over 15-20 calls |
 | 13-15 | meant to beat 35B models | dependency-graph ordering, long exact-state file work, four-time-zone scheduling |
+| 16-20 | frontier: no model of ≤35B expected to pass | route optimisation, ledger replay, optimal scheduling, bisecting on a budget, payroll to the cent |
 
 The bands target `gemma4:e2b` → #1-4, `gpt-oss:20b` → #1-8 and
 `qwen4:35b-a3b` → #1-12. Small current models handle wording traps well
@@ -166,6 +167,11 @@ budget and step limit.
 | 13 | Restart in dependency order | discover a graph node by node, topological order, don't touch dependents |
 | 14 | Recursive cleanup, exact end state | 6 folders, name clashes in /archive, a date boundary, look-alike extensions |
 | 15 | Cross-time-zone scheduling | 4 people incl. +05:30 and +05:45, ~24 lookups, interval intersection |
+| 16 | Cheapest valid itinerary | explore 9 airports, connection times, deadline in UTC vs local, a cancelled flight |
+| 17 | Replay a stock ledger | 40 movements over 5 pages, voids, repeated corrections, out-of-period rows, exact deltas |
+| 18 | Optimal job-shop schedule | 10 jobs on 3 machines, maintenance window, rush deadline; greedy is 2 h off the optimum |
+| 19 | Bisect on a CI budget | 96 hashes newest-first, 9 CI runs, broken builds, an unrelated failing test |
+| 20 | Multi-currency payroll to the cent | 6 people, 4 currencies, overtime, Sunday rate, leave, a leaver |
 
 The tab's **Challenges** view shows each one in full: prompts, tool schemas,
 the expected solution and its traps. The ideas come from published benchmarks:
@@ -288,8 +294,8 @@ forwarded/SSH connections on the same machine.
   assigns per-model colors), `plotting.py` (builds the comparison figure),
   `servers.py` (discovers models, starts/stops both backends' servers),
   `placement.py` (reads GGUF metadata and free VRAM to decide which GPU a
-  model goes on), `tool_challenges.py` (the 15 challenges: tools, mocks,
-  graders), `tool_runner.py` (agent loop, suite runner, session and per-model result files),
+  model goes on), `tool_challenges.py` (challenges 1-15: tools, mocks,
+  graders), `tool_challenges_frontier.py` (16-20), `tool_runner.py` (agent loop, suite runner, session and per-model result files),
   `tool_plots.py` (dashboard tables and figures)
 - `tests/` — unit tests for the above (`pytest -q`)
 - `bind-models.md` — backend details and troubleshooting

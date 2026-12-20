@@ -14,6 +14,20 @@ from llm_bench.tool_challenges import (
     mentions_number,
     total_time_budget_s,
 )
+from llm_bench.tool_challenges_frontier import (
+    EMPLOYEES_20,
+    FLIGHTS_16,
+    JOBS_18,
+    MACHINES_18,
+    MCT_16,
+    MOVES_17,
+    OPTIMUM_18,
+    RECORDED_17,
+    commit_hash_19,
+    pay_20,
+    replay_17,
+    schedule_errors_18,
+)
 from llm_bench.tool_runner import run_challenge
 
 
@@ -62,13 +76,13 @@ def calls(name, *arg_dicts):
 # catalogue
 
 
-def test_fifteen_challenges_numbered_in_order():
-    assert [c.number for c in CHALLENGES] == list(range(1, 16))
-    assert len(CHALLENGES_BY_ID) == 15
+def test_twenty_challenges_numbered_in_order():
+    assert [c.number for c in CHALLENGES] == list(range(1, 21))
+    assert len(CHALLENGES_BY_ID) == 20
 
 
-def test_all_fifteen_fit_in_half_an_hour():
-    assert total_time_budget_s() <= 30 * 60
+def test_all_twenty_fit_in_an_hour():
+    assert total_time_budget_s() <= 60 * 60
 
 
 def test_every_tool_schema_is_well_formed():
@@ -94,6 +108,8 @@ def test_every_tool_is_implemented_by_its_mock():
 EVENT_04 = {"title": "Quarterly review", "start_utc": "2027-03-14T19:30", "duration_minutes": 90,
             "attendees": ["alice@corp.com", "bob@corp.com"], "reminder": "1d",
             "recurrence": {"frequency": "weekly", "interval": 2, "count": 6}}
+PLAN_18 = {"J5": ("M1", 0), "J1": ("M1", 2), "J2": ("M1", 4), "J3": ("M1", 6), "J4": ("M1", 7),
+           "J7": ("M2", 2), "J6": ("M2", 6), "J8": ("M2", 9), "J10": ("M3", 0), "J9": ("M3", 2)}
 TOPO_13 = ["cache", "queue", "db-users", "db-ledger", "db-catalog", "search", "auth", "ledger", "catalog",
            "payments", "cart", "checkout"]
 DIRS_14 = ["/projects", "/projects/app", "/projects/api", "/projects/web", "/projects/app/logs",
@@ -206,6 +222,21 @@ SOLUTIONS = {
          calls("create_meeting", {"title": "Design sync", "start_utc": "2027-01-15T09:15", "duration_minutes": 45,
                                   "attendees": list(PEOPLE_15)}),
          "Booked Friday 09:15 UTC."],
+    16: [calls("get_departures", *[{"airport": a, "date": "2027-02-10"} for a in ("LIS", "MAD", "CPH")]),
+         calls("book_itinerary", {"flights": ["TP120", "IB905", "SK700"]}), "TOTAL_EUR: 193"],
+    17: [calls("get_opening_stock", {}) + calls("get_recorded_stock", {})
+         + calls("list_movements", *[{"page": n} for n in range(1, 6)]),
+         calls("post_adjustment", {"warehouse": "BER", "sku": "SW-20", "delta": -5},
+               {"warehouse": "HAM", "sku": "DR-10", "delta": -3}, {"warehouse": "HAM", "sku": "SW-20", "delta": -2}),
+         "ADJUSTMENTS: 3"],
+    18: [calls("list_jobs", {}), calls("schedule_job", *[{"job_id": j, "machine_id": m, "start_hour": h}
+                                                       for j, (m, h) in PLAN_18.items()]), "MAKESPAN: 10"],
+    19: [calls("list_commits", *[{"page": n} for n in range(1, 5)]),
+         calls("run_tests", *[{"commit": commit_hash_19(n)} for n in (53, 60, 62, 61)]),
+         calls("report_culprit", {"commit": commit_hash_19(61), "author": "jonas"}), "Commit #61 by jonas."],
+    20: [calls("list_employees", {"page": 1}, {"page": 2}),
+         calls("pay_salary", *[{"employee_id": e[0], "amount_eur": float(pay_20(e[0]))} for e in EMPLOYEES_20]),
+         "Paid."],
 }
 
 
@@ -215,7 +246,7 @@ def test_reference_solution_passes(number):
 
 
 def test_every_challenge_has_a_reference_solution():
-    assert sorted(SOLUTIONS) == list(range(1, 16))
+    assert sorted(SOLUTIONS) == list(range(1, 21))
 
 
 def test_14_either_order_of_a_name_clash_is_accepted():
@@ -458,3 +489,114 @@ def test_timeout_is_reported_not_raised():
 
     result = run_challenge(SlowClient(), CHALLENGES[0])
     assert result.status == "timeout" and not result.passed
+
+
+# --------------------------------------------------------------------------
+# frontier (16-20): the answers are right, and the tempting shortcuts fail
+
+
+def _routes_16(deadline=True, mct=True, cancelled=True):
+    """Every LIS → HEL route of at most 3 legs, cheapest first."""
+    minutes = lambda hhmm: int(hhmm[:2]) * 60 + int(hhmm[3:])   # noqa: E731
+    routes = []
+
+    def walk(at, ready, path):
+        if at == "HEL":
+            routes.append((sum(f[5] for f in path), [f[0] for f in path]))
+            return
+        for f in FLIGHTS_16:
+            if f[1] != at or len(path) == 3 or (cancelled and f[6] != "scheduled"):
+                continue
+            if minutes(f[3]) < ready + (MCT_16[at] if path and mct else 0):
+                continue
+            if deadline and f[2] == "HEL" and minutes(f[4]) > minutes("17:00"):   # 15:00 UTC at UTC+2
+                continue
+            walk(f[2], minutes(f[4]), path + [f])
+
+    walk("LIS", minutes("06:00"), [])
+    return sorted(routes)
+
+
+def test_16_reference_is_the_unique_cheapest_route():
+    (best, route), (second, _) = _routes_16()[:2]
+    assert (best, route) == (193, ["TP120", "IB905", "SK700"]) and second > best
+    assert _routes_16(mct=False)[0][0] < 193
+    assert _routes_16(deadline=False)[0][0] < 193
+    assert _routes_16(cancelled=False)[0] == (150, ["TP590"])
+
+
+def test_16_ignoring_connection_times_fails():
+    assert_fails(16, [calls("book_itinerary", {"flights": ["TP650", "KL120", "SK700"]}), "TOTAL_EUR: 175"],
+                 "cheapest valid")
+
+
+def test_17_each_rule_changes_the_answer():
+    truth = replay_17()
+    assert truth != replay_17([m for m in MOVES_17 if m[2] != "void"])
+    assert truth != replay_17([m for m in MOVES_17 if m[0] != "M25"])      # first correction instead of latest
+    assert truth != replay_17([(i, "2027-01-15", k, f) for i, _, k, f in MOVES_17])   # out-of-period rows
+    assert sum(truth[k] != RECORDED_17[k] for k in truth) == 3
+
+
+def test_17_adjusting_a_correct_count_fails():
+    script = SOLUTIONS[17][:1] + [calls("post_adjustment", {"warehouse": "BER", "sku": "SW-20", "delta": -5},
+                                        {"warehouse": "HAM", "sku": "DR-10", "delta": -3}), "ADJUSTMENTS: 2"]
+    assert_fails(17, script, "exact amounts")
+
+
+def _feasible_18(horizon, maintenance=True):
+    """Depth-first search for a schedule ending by `horizon` (jobs in dependency order)."""
+    plan = {}
+
+    def place(i, jobs=list(JOBS_18)):
+        if i == len(jobs):
+            return True
+        j = jobs[i]
+        cap, hours, deps, deadline = JOBS_18[j]
+        ready = max([plan[d][1] + JOBS_18[d][1] for d in deps], default=0)
+        for m, (caps, free_from, maint) in MACHINES_18.items():
+            if cap not in caps:
+                continue
+            for start in range(max(ready, free_from), min(horizon, deadline or horizon) - hours + 1):
+                if maintenance and maint and start < maint[1] and start + hours > maint[0]:
+                    continue
+                if any(m2 == m and start < s2 + JOBS_18[k][1] and s2 < start + hours for k, (m2, s2) in plan.items()):
+                    continue
+                plan[j] = (m, start)
+                if place(i + 1):
+                    return True
+                del plan[j]
+        return False
+
+    return place(0)
+
+
+def test_18_optimum_is_ten_hours():
+    assert not schedule_errors_18(PLAN_18)
+    assert _feasible_18(OPTIMUM_18) and not _feasible_18(OPTIMUM_18 - 1)
+    assert _feasible_18(OPTIMUM_18 - 1, maintenance=False)     # the trap: ignoring maintenance
+
+
+def test_18_valid_but_slower_schedule_fails():
+    slow = {**PLAN_18, "J8": ("M2", 10)}
+    script = [calls("schedule_job", *[{"job_id": j, "machine_id": m, "start_hour": h} for j, (m, h) in slow.items()]),
+              "MAKESPAN: 11"]
+    assert_fails(18, script, "optimum")
+
+
+def test_19_bisecting_on_any_failure_finds_the_wrong_commit():
+    script = [calls("run_tests", {"commit": commit_hash_19(30)}),
+              calls("report_culprit", {"commit": commit_hash_19(30), "author": "x"}), "Done."]
+    assert_fails(19, script, "Culprit")
+
+
+def test_19_budget_is_enforced():
+    env = CHALLENGES[18].env_factory()
+    answers = [env.dispatch("run_tests", {"commit": commit_hash_19(n)}) for n in range(50, 61)]
+    assert len(env.runs) == 9 and "budget" in answers[-1]["error"]
+
+
+def test_20_paying_the_leaver_for_the_whole_period_fails():
+    script = [calls("pay_salary", *[{"employee_id": e[0], "amount_eur": float(pay_20(e[0])) + (90 if e[0] == "E3" else 0)}
+                                    for e in EMPLOYEES_20]), "Paid."]
+    assert_fails(20, script, "to the cent")

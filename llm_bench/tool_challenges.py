@@ -1,4 +1,4 @@
-"""Fifteen tool-calling challenges, ordered from trivial to very hard.
+"""Twenty tool-calling challenges, ordered from trivial to beyond today's local models.
 
 Every challenge is self-contained and deterministic: its tools are backed by a
 small in-memory mock (no network), and its grader inspects what the model
@@ -14,6 +14,9 @@ Difficulty bands, calibrated against local models:
          five nested updates)
   13-15  meant to beat 35B: graph traversal in topological order, a long
          exact-state file task, four-time-zone interval intersection
+  16-20  frontier (tool_challenges_frontier.py): meant to beat every model
+         of 35B or fewer — route optimisation, ledger replay, optimal
+         scheduling, bisecting on a CI budget, payroll to the cent
 Measured on gemma4:e2b: wording traps (policies, prompt injection, nested
 objects, DST) do not stop a modern 2B model, and parallel calls make wide
 tasks short. What separates sizes is sequential depth (results that reveal
@@ -1556,7 +1559,9 @@ C15 = Challenge(
 )
 
 
-CHALLENGES: list[Challenge] = [C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12, C13, C14, C15]
+from .tool_challenges_frontier import FRONTIER  # noqa: E402  (needs the types above)
+
+CHALLENGES: list[Challenge] = [C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12, C13, C14, C15, *FRONTIER]
 CHALLENGES_BY_ID: dict[str, Challenge] = {c.id: c for c in CHALLENGES}
 
 

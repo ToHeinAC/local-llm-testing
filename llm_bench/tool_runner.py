@@ -64,6 +64,32 @@ class ChallengeResult:
     def checks_passed(self) -> int:
         return sum(1 for c in self.checks if c["ok"])
 
+    @property
+    def token_split(self) -> tuple[int, int]:
+        """(thinking, answer) completion tokens over all model requests."""
+        thinking = answer = 0
+        for step in self.trace:
+            if step.get("role") == "assistant" and step.get("completion_tokens"):
+                t, a = _step_token_split(step)
+                thinking, answer = thinking + t, answer + a
+        return thinking, answer
+
+
+def _step_token_split(step: dict) -> tuple[int, int]:
+    """Exact when the server reported reasoning tokens; otherwise the
+    request's total split by the share of thinking text in what it wrote
+    (answer text plus tool-call names and arguments)."""
+    total = step["completion_tokens"]
+    if step.get("reasoning_tokens") is not None:
+        return step["reasoning_tokens"], total - step["reasoning_tokens"]
+    thinking_chars = len(step.get("reasoning") or "")
+    answer_chars = len(step.get("content") or "") + sum(
+        len(c.get("name") or "") + len(c.get("raw_arguments") or "") for c in step.get("tool_calls") or [])
+    if not thinking_chars + answer_chars:
+        return 0, total
+    thinking = round(total * thinking_chars / (thinking_chars + answer_chars))
+    return thinking, total - thinking
+
 
 @dataclass
 class ToolBenchRun:
@@ -352,6 +378,9 @@ def run_challenge(client: ToolChatClient, challenge: Challenge, time_scale: floa
             "tool_calls": [], "t_s": round(t0 - start, 2), "elapsed_s": round(time.monotonic() - t0, 2),
             "finish_reason": choice.get("finish_reason"), "completion_tokens": usage.get("completion_tokens"),
         }
+        reported = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+        if reported is not None:
+            step["reasoning_tokens"] = reported
         trace.append(step)
 
         if not raw_calls:

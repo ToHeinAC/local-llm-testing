@@ -4,7 +4,7 @@ import pytest
 
 from llm_bench import tool_runner
 from llm_bench.tool_challenges import CHALLENGES
-from llm_bench.tool_plots import results_df, results_matrix, solved_bars, summary_df, time_bars
+from llm_bench.tool_plots import results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
 from llm_bench.tool_runner import (
     ChallengeResult,
     ToolBenchRun,
@@ -141,6 +141,27 @@ def _result(number, status="passed", elapsed=3.0):
                            elapsed_s=elapsed, steps=2, tool_calls=1, completion_tokens=50, trace=[])
 
 
+def _step(tokens, reasoning="", content="", reported=None, args=None):
+    calls = [{"name": "f", "raw_arguments": args}] if args else []
+    step = {"role": "assistant", "reasoning": reasoning, "content": content, "tool_calls": calls,
+            "completion_tokens": tokens}
+    if reported is not None:
+        step["reasoning_tokens"] = reported
+    return step
+
+
+def test_token_split_uses_reported_counts_else_text_share():
+    result = _result(1)
+    result.trace = [
+        {"role": "user", "content": "hi"},
+        _step(100, reasoning="r" * 30, content="", reported=70),          # exact: 70 / 30
+        _step(40, reasoning="r" * 30, args="a" * 9 + "b"),                 # name "f" + 10 chars: 30/11 share
+        _step(None, reasoning="lost"),                                     # no usage: ignored
+        _step(10, content="done"),                                         # no thinking
+    ]
+    assert result.token_split == (70 + 29, 30 + 11 + 10)
+
+
 def test_run_save_and_load_round_trip(tmp_path):
     run = ToolBenchRun(model_name="LiquidAI/lfm:latest", started_at=1_800_000_000, settings={"time_scale": 1.0},
                        results=[_result(1), _result(2, "timeout")])
@@ -217,8 +238,10 @@ def test_dashboard_tables_and_figures_build():
     summary = summary_df(runs).set_index("model")
     assert summary.loc["big", "solved"] == 12 and summary.loc["small", "errors"] == 1
     assert len(results_df(runs)) == 16
+    assert {"thinking_tokens", "answer_tokens"} <= set(results_df(runs).columns)
+    assert {"thinking_tokens", "answer_tokens", "thinking_share"} <= set(summary_df(runs).columns)
     colors = {"small": "#4C78A8", "big": "#F58518"}
-    for fig in (results_matrix(runs), solved_bars(runs, colors), time_bars(runs, colors)):
+    for fig in (results_matrix(runs), solved_bars(runs, colors), time_bars(runs, colors), token_bars(runs)):
         assert fig.data
 
 

@@ -18,7 +18,7 @@ STATUS_STYLE = {
 _NOT_RUN = {"color": "rgba(128,128,128,0.15)", "icon": "·", "label": "Not run", "ink": "#888888"}
 
 RESULT_COLUMNS = ["model", "number", "challenge", "status", "solved", "checks", "elapsed_s", "steps",
-                  "tool_calls", "completion_tokens", "error", "run_at", "hardware", "memory_type"]
+                  "tool_calls", "completion_tokens", "thinking_tokens", "answer_tokens", "error", "run_at", "hardware", "memory_type"]
 
 
 def results_df(runs: dict[str, ToolBenchRun]) -> pd.DataFrame:
@@ -28,6 +28,7 @@ def results_df(runs: dict[str, ToolBenchRun]) -> pd.DataFrame:
             "model": name, "number": r.number, "challenge": f"#{r.number:02d} {r.title}", "status": r.status,
             "solved": r.passed, "checks": f"{r.checks_passed}/{len(r.checks)}", "elapsed_s": r.elapsed_s,
             "steps": r.steps, "tool_calls": r.tool_calls, "completion_tokens": r.completion_tokens,
+            "thinking_tokens": r.token_split[0], "answer_tokens": r.token_split[1],
             "error": r.error or "",
             "run_at": (run.metadata or {}).get("recorded_at", ""),
             "hardware": hardware_summary(run.metadata) if run.metadata else "",
@@ -42,12 +43,16 @@ def summary_df(runs: dict[str, ToolBenchRun]) -> pd.DataFrame:
     rows = []
     for name, run in runs.items():
         n = len(run.results)
+        thinking = sum(r.token_split[0] for r in run.results)
+        answer = sum(r.token_split[1] for r in run.results)
         rows.append({
             "model": name, "solved": run.solved, "run": n,
             "solve_rate": run.solved / n if n else 0.0,
             "total_min": run.total_s / 60, "avg_s": run.total_s / n if n else 0.0,
             "timeouts": sum(r.status == "timeout" for r in run.results),
             "errors": sum(r.status == "error" for r in run.results),
+            "thinking_tokens": thinking, "answer_tokens": answer,
+            "thinking_share": thinking / (thinking + answer) if thinking + answer else 0.0,
         })
     return pd.DataFrame(rows)
 
@@ -127,4 +132,30 @@ def time_bars(runs: dict[str, ToolBenchRun], colors: dict[str, str]) -> go.Figur
     fig.update_xaxes(categoryorder="array", categoryarray=[f"#{c.number:02d}" for c in CHALLENGES])
     return _layout(fig, 360, barmode="group", bargap=0.25, bargroupgap=0.08,
                    title="Time per challenge (hatched = not solved)",
+                   legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right"))
+
+
+TOKEN_KINDS = {"thinking_tokens": ("Thinking", "#B279A2"), "answer_tokens": ("Answer", "#72B7B2")}
+
+
+def token_bars(runs: dict[str, ToolBenchRun]) -> go.Figure:
+    """Completion tokens per model over all challenges, stacked thinking +
+    answer; the label gives the total and the thinking share."""
+    summary = summary_df(runs)
+    fig = go.Figure()
+    for column, (label, color) in TOKEN_KINDS.items():
+        fig.add_trace(go.Bar(
+            name=label, y=summary["model"], x=summary[column], orientation="h",
+            marker=dict(color=color, cornerradius=4),
+            hovertemplate="%{y}<br>" + label + ": %{x:,} tokens<extra></extra>",
+        ))
+    totals = summary["thinking_tokens"] + summary["answer_tokens"]
+    fig.add_trace(go.Scatter(
+        y=summary["model"], x=totals, mode="text", textposition="middle right", showlegend=False,
+        text=[f"  {t:,} · {s:.1%} thinking" for t, s in zip(totals, summary["thinking_share"])],
+        hoverinfo="skip",
+    ))
+    fig.update_xaxes(title="completion tokens (all challenges)", range=[0, (totals.max() or 1) * 1.35])
+    fig.update_yaxes(autorange="reversed")
+    return _layout(fig, 90 + 44 * max(len(runs), 1), barmode="stack", title="Thinking vs answer tokens",
                    legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right"))

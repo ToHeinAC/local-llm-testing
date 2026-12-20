@@ -13,7 +13,7 @@ from llm_bench.benchmark import RESULTS_DIR
 from llm_bench.hardware import hardware_summary
 from llm_bench.servers import ManagedModelSpec, stop_all_servers
 from llm_bench.tool_challenges import CHALLENGES, CHALLENGES_BY_ID, Challenge, total_time_budget_s
-from llm_bench.tool_plots import STATUS_STYLE, results_df, results_matrix, solved_bars, summary_df, time_bars
+from llm_bench.tool_plots import STATUS_STYLE, results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
 from llm_bench.tool_runner import (
     ChallengeResult,
     ToolBenchRun,
@@ -416,12 +416,17 @@ def _render_dashboard(runs: dict[str, ToolBenchRun], model_colors: dict[str, str
             rows.append(row)
         st.dataframe(rows, hide_index=True, width="stretch", key=f"tb_bands_{seq}")
     st.plotly_chart(time_bars(runs, model_colors), width="stretch", key=f"tb_time_{seq}")
+    st.plotly_chart(token_bars(runs), width="stretch", key=f"tb_tokens_{seq}")
+    st.caption("Thinking vs answer is exact where the server reports reasoning tokens; otherwise each "
+               "request's token count is split by the share of thinking text in what the model wrote.")
 
     with st.expander("All results (table)"):
         df = results_df(runs)
         df["status"] = df["status"].map(lambda s: f"{STATUS_STYLE[s]['icon']} {STATUS_STYLE[s]['label']}")
         st.dataframe(df.drop(columns=["number"]), hide_index=True, width="stretch",
-                     column_config={"elapsed_s": st.column_config.NumberColumn("time (s)", format="%.1f")},
+                     column_config={"elapsed_s": st.column_config.NumberColumn("time (s)", format="%.1f"),
+                                    "thinking_tokens": st.column_config.NumberColumn("thinking tokens"),
+                                    "answer_tokens": st.column_config.NumberColumn("answer tokens")},
                      key=f"tb_table_{seq}")
         st.download_button("Download CSV", df.to_csv(index=False), "toolbench_results.csv", "text/csv",
                            key=f"tb_csv_{seq}")

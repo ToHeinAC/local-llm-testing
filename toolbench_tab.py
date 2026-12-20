@@ -107,16 +107,19 @@ def render(
 # settings and running
 
 
+REASONING_OPTIONS = ["off", "low", "medium", "high"]
+
+
 def _settings_form() -> tuple[ToolBenchSettings, list[Challenge], int]:
     with st.expander("Benchmark settings", expanded=False):
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3, col4, col5 = st.columns(5)
         temperature = col1.number_input(
             "Temperature", 0.0, 1.5, 0.3, 0.1, key="tb_temp",
             help="Low but not zero: greedy decoding makes some reasoning models loop. A fixed seed (42) is "
                  "sent too, so reruns are as repeatable as the backend allows.")
         max_tokens = col2.number_input(
             "Max tokens per request", 256, 32768, 4096, 256, key="tb_max_tokens",
-            help="Thinking + answer, per model request. Requests run at reasoning effort 'low'.")
+            help="Thinking + answer, per model request.")
         ctx = col3.number_input(
             "Context size", 2048, 131072, 16384, 1024, key="tb_ctx",
             help="Tool schemas, results and the model's thinking all accumulate over a challenge; "
@@ -125,12 +128,17 @@ def _settings_form() -> tuple[ToolBenchSettings, list[Challenge], int]:
             "Time budget ×", 0.25, 4.0, 1.0, 0.25, key="tb_scale",
             help=f"Scales every challenge's time budget (60-180 s, {total_time_budget_s() / 60:.1f} min for "
                  "all 15). A challenge that runs out of time counts as not solved.")
+        reasoning = col5.selectbox(
+            "Reasoning effort", REASONING_OPTIONS, index=REASONING_OPTIONS.index("low"), key="tb_reasoning",
+            help="Sent as reasoning_effort on every request. 'off' sends none (the model's own default). "
+                 "Models that can't think get it dropped automatically.")
         ids = st.multiselect(
             "Challenges", options=[c.id for c in CHALLENGES], default=[c.id for c in CHALLENGES],
             format_func=lambda i: CHALLENGES_BY_ID[i].label, key="tb_challenges")
     challenges = [CHALLENGES_BY_ID[i] for i in ids]
     settings = ToolBenchSettings(temperature=float(temperature), max_tokens=int(max_tokens),
-                                 time_scale=float(time_scale))
+                                 time_scale=float(time_scale),
+                                 reasoning_effort=None if reasoning == "off" else reasoning)
     return settings, challenges, int(ctx)
 
 
@@ -311,7 +319,7 @@ def _render_sessions(sessions: list[tuple[Path, ToolBenchSession]]) -> None:
                 cfg = session.settings
                 st.caption(
                     f"{len(session.models)} model(s) · {len(session.challenge_ids)} challenge(s) · temperature "
-                    f"{cfg.get('temperature', '?')} · time budget × {cfg.get('time_scale', '?')} · context "
+                    f"{cfg.get('temperature', '?')} · reasoning {cfg.get('reasoning_effort') or 'off'} · time budget × {cfg.get('time_scale', '?')} · context "
                     f"{cfg.get('ctx', '?')} · `{path.name}`"
                     + ("" if session.finished_at else " · interrupted before the end"))
                 rows = []

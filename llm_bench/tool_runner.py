@@ -18,11 +18,11 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import requests
 
-from .hardware import hardware_summary, run_metadata
+from .hardware import hardware_summary, run_metadata, short_hardware
 from .benchmark import RESULTS_DIR, _cleanup_warning, _gpu_mem_used_gb, _safe_filename, _wait_for_gpu_memory_baseline
 from .llm_runner import _extract_error, _rejects_reasoning, probe_served_model, warmup_request
 from .models import ModelConfig
@@ -237,6 +237,58 @@ def latest_runs(results_dir: Path = RESULTS_DIR) -> dict[str, ToolBenchRun]:
         if run.results and (current is None or run.started_at > current.started_at):
             latest[run.model_name] = run
     return dict(sorted(latest.items()))
+
+
+REASONING_ORDER = ["off", "low", "medium", "high"]
+DIMENSIONS = ("model", "hardware", "reasoning")
+
+
+class RunConfig(NamedTuple):
+    """The three dimensions a run is compared along."""
+    model: str
+    hardware: str
+    reasoning: str
+
+    @classmethod
+    def of(cls, run: ToolBenchRun) -> RunConfig:
+        return cls(run.model_name, short_hardware(run.metadata), run.settings.get("reasoning_effort") or "off")
+
+
+def _reasoning_rank(level: str) -> int:
+    return REASONING_ORDER.index(level) if level in REASONING_ORDER else len(REASONING_ORDER)
+
+
+def sort_values(dimension: str, values) -> list[str]:
+    """Distinct values of one dimension, reasoning in effort order, the rest alphabetical."""
+    key = _reasoning_rank if dimension == "reasoning" else str.lower
+    return sorted(set(values), key=key)
+
+
+def latest_runs_by_config(results_dir: Path = RESULTS_DIR) -> dict[RunConfig, ToolBenchRun]:
+    """The newest run with results for every model × hardware × reasoning
+    combination on disk, from any session. Unreadable files are skipped."""
+    latest: dict[RunConfig, ToolBenchRun] = {}
+    for path in Path(results_dir).glob(f"{FILE_PREFIX}*.json"):
+        try:
+            run = ToolBenchRun.from_dict(json.loads(path.read_text()))
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+        key = RunConfig.of(run)
+        if run.results and (key not in latest or run.started_at > latest[key].started_at):
+            latest[key] = run
+    return dict(sorted(latest.items(), key=lambda kv: (kv[0].model.lower(), kv[0].hardware.lower(),
+                                                       _reasoning_rank(kv[0].reasoning))))
+
+
+def series_names(configs: list[RunConfig]) -> dict[RunConfig, str]:
+    """A chart label per config: the model, plus only those other dimensions
+    that differ within the selection."""
+    varying = [d for d in DIMENSIONS[1:] if len({getattr(c, d) for c in configs}) > 1]
+    names = {}
+    for c in configs:
+        parts = [c.model] + [c.hardware if d == "hardware" else f"reasoning {c.reasoning}" for d in varying]
+        names[c] = " · ".join(parts)
+    return names
 
 
 def set_session_important(path: Path, important: bool) -> ToolBenchSession:

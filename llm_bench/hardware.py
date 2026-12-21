@@ -217,3 +217,15 @@ def hardware_summary(meta: dict | None) -> str:
     if ram:
         parts.append(f"{ram:g} GB RAM")
     return " · ".join(parts)
+
+
+def short_hardware(meta: dict | None) -> str:
+    """The distinguishing part of a machine, for series names and filters: the
+    GPU on dedicated-VRAM machines, the chip on unified-memory or CPU-only ones."""
+    if not meta:
+        return "unknown hardware"
+    gpus = meta.get("gpus") or []
+    if gpus and (meta.get("memory") or {}).get("type") == "dedicated":
+        name = gpus[0].get("name") or "GPU"
+        return f"{len(gpus)}× {name}" if len(gpus) > 1 else name
+    return (meta.get("cpu") or {}).get("model") or meta.get("hostname") or "unknown hardware"

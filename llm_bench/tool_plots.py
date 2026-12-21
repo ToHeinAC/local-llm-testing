@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 
 from .hardware import hardware_summary
 from .tool_challenges import CHALLENGES
-from .tool_runner import ToolBenchRun
+from .tool_runner import RunConfig, ToolBenchRun, sort_values
 
 # Reserved status colors, always paired with an icon and a label.
 STATUS_STYLE = {
@@ -159,3 +159,18 @@ def token_bars(runs: dict[str, ToolBenchRun]) -> go.Figure:
     fig.update_yaxes(autorange="reversed")
     return _layout(fig, 90 + 44 * max(len(runs), 1), barmode="stack", title="Thinking vs answer tokens",
                    legend=dict(orientation="h", y=1.02, yanchor="bottom", x=1, xanchor="right"))
+
+
+def config_pivot(runs: dict[RunConfig, ToolBenchRun], rows: str, columns: str) -> pd.DataFrame:
+    """Solved/run per cell, one dimension down, another across. The third
+    dimension is summed; a cell holding several runs says how many."""
+    cells: dict[tuple[str, str], list[ToolBenchRun]] = {}
+    for config, run in runs.items():
+        cells.setdefault((getattr(config, rows), getattr(config, columns)), []).append(run)
+    row_values = sort_values(rows, (r for r, _ in cells))
+    col_values = sort_values(columns, (c for _, c in cells))
+    table = pd.DataFrame("—", index=pd.Index(row_values, name=rows), columns=col_values)
+    for (r, c), cell in cells.items():
+        solved, total = sum(x.solved for x in cell), sum(len(x.results) for x in cell)
+        table.loc[r, c] = f"{solved}/{total}" + (f" ({len(cell)} runs)" if len(cell) > 1 else "")
+    return table

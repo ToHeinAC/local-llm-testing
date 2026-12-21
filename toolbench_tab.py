@@ -10,24 +10,28 @@ import streamlit as st
 
 from llm_bench.analysis import assign_color
 from llm_bench.benchmark import RESULTS_DIR
-from llm_bench.hardware import hardware_summary
+from llm_bench.hardware import hardware_summary, short_hardware
 from llm_bench.servers import ManagedModelSpec, stop_all_servers
 from llm_bench.tool_challenges import CHALLENGES, CHALLENGES_BY_ID, Challenge, total_time_budget_s
-from llm_bench.tool_plots import STATUS_STYLE, results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
+from llm_bench.tool_plots import STATUS_STYLE, config_pivot, results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
 from llm_bench.tool_runner import (
     ChallengeResult,
+    DIMENSIONS,
+    RunConfig,
     ToolBenchRun,
     ToolBenchSession,
     ToolBenchSettings,
-    latest_runs,
+    latest_runs_by_config,
     load_sessions,
     run_tool_suite,
+    series_names,
+    sort_values,
     set_session_important,
 )
 
 CURRENT = "current"
-LATEST_VIEW = "Latest result per model"
-VIEWS = ["Sessions", LATEST_VIEW]
+COMPARE_VIEW = "Compare models × hardware × reasoning"
+VIEWS = ["Sessions", COMPARE_VIEW]
 
 
 def _state() -> None:
@@ -79,12 +83,12 @@ def render(
     tag_box = st.empty()
     sessions = load_sessions(RESULTS_DIR)
     view = st.radio("Show", VIEWS, horizontal=True, key="tb_view",
-                    help="Sessions: whole benchmark runs. Latest result per model: each model's newest "
-                         "run on disk, from any session, tagged or not.")
-    if view == LATEST_VIEW:
-        sources, latest_names = [], _latest_selector()
+                    help="Sessions: whole benchmark runs. Compare: the newest run on disk for every "
+                         "model × hardware × reasoning combination, from any session, tagged or not.")
+    if view == COMPARE_VIEW:
+        sources, configs = [], _config_selector()
     else:
-        sources, latest_names = _source_selector(sessions), []
+        sources, configs = _source_selector(sessions), []
     tab_dash, tab_inspect, tab_sessions, tab_catalogue = st.tabs(
         ["Dashboard", "Run inspector", "Previous sessions", "Challenges"])
     with tab_dash:
@@ -105,7 +109,7 @@ def render(
         sources = [CURRENT, *[x for x in sources if x != CURRENT]]   # always show what just ran
 
     _render_session_tag(tag_box)
-    runs = _latest_for(latest_names, model_colors) if view == LATEST_VIEW else _runs_for(sources, model_colors)
+    runs = _compare_runs(configs, model_colors) if view == COMPARE_VIEW else _runs_for(sources, model_colors)
     with dash_box.container():
         _render_dashboard(runs, model_colors)
     with tab_inspect:
@@ -235,22 +239,39 @@ def _source_selector(sessions: list[tuple[Path, ToolBenchSession]]) -> list[str]
              "appears in more than one, its name gets the machine (and date) appended.")
 
 
-def _latest_selector() -> list[str]:
-    """Models whose newest saved run the dashboard and inspector show."""
-    latest = latest_runs(RESULTS_DIR)
-
-    def label(name: str) -> str:
-        run = latest[name]
-        return (f"{name} — reasoning {run.settings.get('reasoning_effort') or 'off'} — "
-                f"{datetime.fromtimestamp(run.started_at):%Y-%m-%d %H:%M} — {run.solved}/{len(run.results)} solved")
-
-    return st.multiselect("Models", options=list(latest), default=list(latest), format_func=label,
-                          key="tb_latest_models")
+DIMENSION_LABELS = {"model": "Models", "hardware": "Hardware", "reasoning": "Reasoning"}
 
 
-def _latest_for(names: list[str], model_colors: dict[str, str]) -> dict[str, ToolBenchRun]:
-    latest = latest_runs(RESULTS_DIR)                # re-read: a run may have just finished
-    runs = {name: latest[name] for name in names if name in latest}
+def _config_selector() -> list[RunConfig]:
+    """Filters on each dimension, plus a solved/run overview pivoted along two
+    of them. Returns the combinations the dashboard and inspector show."""
+    available = list(latest_runs_by_config(RESULTS_DIR))
+    if not available:
+        st.caption("No saved runs yet.")
+        return []
+    picked: dict[str, list[str]] = {}
+    for col, dim in zip(st.columns(3), DIMENSIONS):
+        values = sort_values(dim, (getattr(c, dim) for c in available))
+        picked[dim] = col.multiselect(DIMENSION_LABELS[dim], options=values, default=values, key=f"tb_dim_{dim}")
+    configs = [c for c in available if all(getattr(c, d) in picked[d] for d in DIMENSIONS)]
+    with st.expander(f"Overview — {len(configs)} combination(s), solved/run", expanded=True):
+        col_rows, col_cols = st.columns(2)
+        rows = col_rows.selectbox("Rows", DIMENSIONS, format_func=DIMENSION_LABELS.get, key="tb_pivot_rows")
+        others = [d for d in DIMENSIONS if d != rows]
+        columns = col_cols.selectbox("Columns", others, index=len(others) - 1, format_func=DIMENSION_LABELS.get,
+                                     key="tb_pivot_cols")
+        if configs:
+            latest = latest_runs_by_config(RESULTS_DIR)
+            st.dataframe(config_pivot({c: latest[c] for c in configs}, rows, columns), width="stretch",
+                         key="tb_pivot")
+            st.caption("Newest run per combination. The dimension not shown is summed in each cell.")
+    return configs
+
+
+def _compare_runs(configs: list[RunConfig], model_colors: dict[str, str]) -> dict[str, ToolBenchRun]:
+    latest = latest_runs_by_config(RESULTS_DIR)      # re-read: a run may have just finished
+    configs = [c for c in configs if c in latest]
+    runs = {name: latest[c] for c, name in series_names(configs).items()}
     for name in runs:
         assign_color(model_colors, name)
     return runs
@@ -276,7 +297,7 @@ def _runs_for(sources: list[str], model_colors: dict[str, str]) -> dict[str, Too
     for name, run, session in picked:
         if counts[name] > 1:
             meta = run.metadata or (session.metadata if session else None)
-            name = f"{name} · {_short_hardware(meta)}"
+            name = f"{name} · {short_hardware(meta)}"
             if name in runs:
                 when = session.started_at if session else run.started_at
                 name += f" · {datetime.fromtimestamp(when):%m-%d %H:%M}"
@@ -284,18 +305,6 @@ def _runs_for(sources: list[str], model_colors: dict[str, str]) -> dict[str, Too
     for name in runs:
         assign_color(model_colors, name)
     return runs
-
-
-def _short_hardware(meta: dict | None) -> str:
-    """The distinguishing part for a series name: the GPU on dedicated-VRAM
-    machines, the chip on unified-memory ones."""
-    if not meta:
-        return "unknown hardware"
-    gpus = meta.get("gpus") or []
-    if gpus and (meta.get("memory") or {}).get("type") == "dedicated":
-        name = gpus[0].get("name") or "GPU"
-        return f"{len(gpus)}× {name}" if len(gpus) > 1 else name
-    return (meta.get("cpu") or {}).get("model") or meta.get("hostname") or "unknown hardware"
 
 
 def _hardware_lines(meta: dict) -> str:

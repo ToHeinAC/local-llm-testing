@@ -4,14 +4,18 @@ import pytest
 
 from llm_bench import tool_runner
 from llm_bench.tool_challenges import CHALLENGES
-from llm_bench.tool_plots import results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
+from llm_bench.hardware import short_hardware
+from llm_bench.tool_plots import config_pivot, results_df, results_matrix, solved_bars, summary_df, time_bars, token_bars
 from llm_bench.tool_runner import (
     ChallengeResult,
     ToolBenchRun,
     ToolBenchSettings,
     ToolBenchSession,
     ToolChatClient,
+    RunConfig,
     latest_runs,
+    latest_runs_by_config,
+    series_names,
     load_sessions,
     parse_arguments,
     run_challenge,
@@ -308,3 +312,46 @@ def test_suite_writes_a_tagged_session_summary(monkeypatch, tmp_path):
     assert all(r.metadata and r.metadata["recorded_at"] for r in runs)
     assert all(m["started_at"] for m in listed.models)
     assert set(listed.load_runs(tmp_path)) == {"a", "b"}
+
+
+_GPU_A = {"hostname": "a", "gpus": [{"name": "RTX 4090"}], "memory": {"type": "dedicated"}}
+_GPU_B = {"hostname": "b", "cpu": {"model": "Apple M3"}, "gpus": [{"name": "Apple M3"}], "memory": {"type": "unified"}}
+
+
+def test_short_hardware_names_gpu_or_chip():
+    assert short_hardware(_GPU_A) == "RTX 4090"
+    assert short_hardware({**_GPU_A, "gpus": [{"name": "A6000"}] * 2}) == "2× A6000"
+    assert short_hardware(_GPU_B) == "Apple M3"
+    assert short_hardware(None) == "unknown hardware"
+
+
+def test_latest_runs_by_config_keeps_newest_per_model_hardware_and_reasoning(tmp_path):
+    ToolBenchRun("gemma", 100, {"reasoning_effort": "low"}, [_result(1)], metadata=_GPU_A).save(tmp_path)
+    ToolBenchRun("gemma", 200, {"reasoning_effort": "low"}, [_result(1, "failed")], metadata=_GPU_A).save(tmp_path)
+    ToolBenchRun("gemma", 150, {"reasoning_effort": "high"}, [_result(1)], metadata=_GPU_A).save(tmp_path)
+    ToolBenchRun("gemma", 120, {}, [_result(1)], metadata=_GPU_B).save(tmp_path)
+    ToolBenchRun("gemma", 300, {}, [], metadata=_GPU_B).save(tmp_path)          # no results: skipped
+    runs = latest_runs_by_config(tmp_path)
+    assert sorted(runs) == [RunConfig("gemma", "Apple M3", "off"), RunConfig("gemma", "RTX 4090", "high"),
+                            RunConfig("gemma", "RTX 4090", "low")]
+    assert runs[RunConfig("gemma", "RTX 4090", "low")].started_at == 200
+
+
+def test_series_name_shows_only_dimensions_that_vary():
+    a, b = RunConfig("gemma", "RTX 4090", "low"), RunConfig("gemma", "Apple M3", "low")
+    assert series_names([a, b]) == {a: "gemma · RTX 4090", b: "gemma · Apple M3"}
+    c = RunConfig("qwen", "RTX 4090", "high")
+    assert series_names([a, c]) == {a: "gemma · reasoning low", c: "qwen · reasoning high"}
+    assert series_names([a]) == {a: "gemma"}
+
+
+def test_config_pivot_counts_solved_per_cell():
+    runs = {RunConfig("gemma", "RTX 4090", "low"): ToolBenchRun("gemma", 0, {}, [_result(1), _result(2, "failed")]),
+            RunConfig("gemma", "RTX 4090", "high"): ToolBenchRun("gemma", 0, {}, [_result(1), _result(2)]),
+            RunConfig("qwen", "Apple M3", "low"): ToolBenchRun("qwen", 0, {}, [_result(1)])}
+    table = config_pivot(runs, rows="model", columns="reasoning")
+    assert table.loc["gemma", "low"] == "1/2" and table.loc["gemma", "high"] == "2/2"
+    assert table.loc["qwen", "low"] == "1/1" and table.loc["qwen", "high"] == "—"
+    assert list(table.columns) == ["low", "high"]                              # effort order, not alphabetical
+    both = config_pivot(runs, rows="model", columns="hardware")
+    assert both.loc["gemma", "RTX 4090"] == "3/4 (2 runs)"                     # cell merges two reasoning levels

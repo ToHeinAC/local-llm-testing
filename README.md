@@ -191,6 +191,12 @@ per challenge (hatched bars = not solved), and a CSV-exportable table. The
 **Run inspector** replays any run step by step: reasoning, tool calls with
 arguments, tool results, and each grader check with the reason it failed.
 
+**Compare models × hardware × reasoning.** This view takes the newest saved
+run for every combination of model, machine (GPU, or chip on unified memory)
+and reasoning effort (off/low/medium/high), from any session. Filter each
+dimension, and pivot a solved/run overview along any two of them. Chart
+series names include only the dimensions that differ within the selection.
+
 **Session files and the ★ Important tag.** Every click on *Run* is one
 session. It writes:
 

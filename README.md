@@ -12,7 +12,7 @@ pip install -r requirements-llm-bench.txt
 
 Needs `nvidia-smi` on `PATH` (for GPU stats). Servers are started by the app
 itself, so nothing needs to be running beforehand — put GGUF files in
-`../KB_BS_local-wiki-he/models/` (shared with LocalWiki)
+`../models/` (shared with the sibling projects)
 and/or have the Ollama daemon available.
 
 ## Launch the app
@@ -26,7 +26,7 @@ uv run --no-project --with-requirements requirements-llm-bench.txt streamlit run
 
 In the sidebar:
 1. Tick the models to compare. The app discovers them for you:
-   - **GGUF files** in `../KB_BS_local-wiki-he/models/` — served with `llama-server` (the binary is
+   - **GGUF files** in `../models/` — served with `llama-server` (the binary is
      found automatically under `llama-cpp-bin/`)
    - **Ollama models** — everything in `ollama list`
    - **Strata packs** — `.strata` files in the same folder, set up once as described
@@ -331,7 +331,7 @@ forwarded/SSH connections on the same machine.
   `tool_plots.py` (dashboard tables and figures)
 - `tests/` — unit tests for the above (`pytest -q`)
 - `bind-models.md` — backend details and troubleshooting
-- `../KB_BS_local-wiki-he/models/` — GGUF files and Strata packs, shared with LocalWiki (its own reranker is skipped);
+- `../models/` — GGUF files and Strata packs, shared with the sibling projects (rerankers are skipped);
   everything else there shows up in the app's picker
 - `llama-cpp-bin/` — prebuilt `llama-server`; newest build is auto-selected
 - `llm_bench_results/` — one JSON file per benchmark run, named `<model>_<timestamp>.json`

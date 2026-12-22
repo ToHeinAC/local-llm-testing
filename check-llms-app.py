@@ -25,8 +25,8 @@ from llm_bench.strata import discover_strata_packs, find_strata
 
 st.set_page_config(page_title="Check LLMs", layout="wide")
 
-# Shared with LocalWiki: one folder holds every model that is not in Ollama's store.
-MODELS_DIR = Path(__file__).resolve().parent.parent / "KB_BS_local-wiki-he" / "models"
+# Shared with the sibling projects: one folder holds every model that is not in Ollama's store.
+MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 LLAMA_BIN_ROOT = Path("llama-cpp-bin")
 PLACEMENT_LABELS = {
     "auto": "Auto — one GPU when it fits (recommended)",

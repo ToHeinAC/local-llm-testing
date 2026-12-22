@@ -25,7 +25,8 @@ from llm_bench.strata import discover_strata_packs, find_strata
 
 st.set_page_config(page_title="Check LLMs", layout="wide")
 
-MODELS_DIR = Path("models")
+# Shared with LocalWiki: one folder holds every model that is not in Ollama's store.
+MODELS_DIR = Path(__file__).resolve().parent.parent / "KB_BS_local-wiki-he" / "models"
 LLAMA_BIN_ROOT = Path("llama-cpp-bin")
 PLACEMENT_LABELS = {
     "auto": "Auto — one GPU when it fits (recommended)",
@@ -58,7 +59,7 @@ with st.sidebar:
     st.caption("Each model is started, benchmarked alone, then shut down — so none share the GPU.")
 
     chosen_gguf = st.multiselect(
-        f"GGUF files in {MODELS_DIR}/ (llama.cpp)",
+        "GGUF files (llama.cpp)",
         options=gguf_paths,
         format_func=lambda p: f"{Path(p).name}  ({Path(p).stat().st_size / 1e9:.1f} GB)",
         help="Served by llama-server, started and stopped for you.",
@@ -80,7 +81,7 @@ with st.sidebar:
         st.caption("Ollama daemon not reachable on :11434.")
 
     chosen_strata = st.multiselect(
-        f"Strata packs in {MODELS_DIR}/",
+        "Strata packs",
         options=strata_paths,
         format_func=lambda p: f"{Path(p).name}  ({Path(p).stat().st_size / 1e9:.1f} GB)",
         help="Served by `strata serve`. Strata places the model itself: experts that do not fit in VRAM "

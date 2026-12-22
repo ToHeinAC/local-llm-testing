@@ -58,7 +58,7 @@ def discover_gguf_models(models_dir: Path) -> list[Path]:
     models_dir = Path(models_dir)
     if not models_dir.is_dir():
         return []
-    return sorted(p for p in models_dir.glob("*.gguf") if not p.name.lower().startswith("mmproj"))
+    return sorted(p for p in models_dir.glob("*.gguf") if not p.name.lower().startswith("mmproj") and "reranker" not in p.name.lower())
 
 
 def discover_ollama_models(base_url: str = OLLAMA_URL, timeout: float = 5.0) -> list[str]:

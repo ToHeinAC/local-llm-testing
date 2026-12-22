@@ -18,10 +18,10 @@ from llm_bench.servers import (
 
 
 def test_discover_gguf_skips_mmproj_and_sorts(tmp_path):
-    for fname in ["b-model.gguf", "a-model.gguf", "mmproj-F16.gguf", "notes.txt"]:
+    for fname in ["b-model.gguf", "a-model.gguf", "mmproj-F16.gguf", "bge-reranker-v2.gguf", "notes.txt"]:
         (tmp_path / fname).write_bytes(b"x")
     found = [p.name for p in discover_gguf_models(tmp_path)]
-    assert found == ["a-model.gguf", "b-model.gguf"], "mmproj companions are not models"
+    assert found == ["a-model.gguf", "b-model.gguf"], "mmproj companions and rerankers are not chat models"
 
 
 def test_discover_gguf_missing_dir_is_empty():

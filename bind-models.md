@@ -21,12 +21,12 @@ All commands below assume your shell is in `local-llm-testing/` (i.e. run
 
 ## llama.cpp (`llama-server`)
 
-Used for the GGUF quants downloaded into `models/` (e.g. Qwen3.8-27B).
+Used for the GGUF quants downloaded into `../KB_BS_local-wiki-he/models/` (e.g. Qwen3.8-27B).
 
 ```bash
 cd llama-cpp-bin/llama-b10754
 LD_LIBRARY_PATH=. ./llama-server \
-  -m ../../models/Qwen3.8-27B-UD-Q4_K_XL.gguf \
+  -m ../../../KB_BS_local-wiki-he/models/Qwen3.8-27B-UD-Q4_K_XL.gguf \
   -ngl 999 \
   --host 127.0.0.1 --port 8080
 ```
@@ -67,11 +67,11 @@ Right — one server per model, each on its own port:
 
 ```bash
 # terminal 1
-LD_LIBRARY_PATH=. ./llama-server -m ../../models/Qwen3.8-27B-UD-Q4_K_XL.gguf \
+LD_LIBRARY_PATH=. ./llama-server -m ../../../KB_BS_local-wiki-he/models/Qwen3.8-27B-UD-Q4_K_XL.gguf \
   -ngl 999 --host 127.0.0.1 --port 8080
 
 # terminal 2
-LD_LIBRARY_PATH=. ./llama-server -m ../../models/gemma-4-E4B-it-Q4_K_M.gguf \
+LD_LIBRARY_PATH=. ./llama-server -m ../../../KB_BS_local-wiki-he/models/gemma-4-E4B-it-Q4_K_M.gguf \
   -ngl 999 --host 127.0.0.1 --port 8081
 ```
 
@@ -122,7 +122,7 @@ LD_LIBRARY_PATH=. ./llama-server --list-devices
 #   Vulkan0: NVIDIA GeForce RTX 4090 (24564 MiB, 22987 MiB free)
 #   Vulkan1: NVIDIA GeForce RTX 4090 (24564 MiB, 23163 MiB free)
 
-LD_LIBRARY_PATH=. ./llama-server -m ../../models/gemma-4-E4B-it-Q4_K_M.gguf \
+LD_LIBRARY_PATH=. ./llama-server -m ../../../KB_BS_local-wiki-he/models/gemma-4-E4B-it-Q4_K_M.gguf \
   -ngl 999 -c 8192 --device Vulkan1 --host 127.0.0.1 --port 8081
 ```
 
@@ -195,7 +195,7 @@ pulling it again — Ollama can load any local GGUF via a `Modelfile`:
 
 ```bash
 cat > /tmp/Modelfile <<'EOF'
-FROM /home/he/ai/dev/langgraph/local-llm-testing/models/Qwen3.8-27B-UD-Q4_K_XL.gguf
+FROM /home/he/ai/dev/langgraph/KB_BS_local-wiki-he/models/Qwen3.8-27B-UD-Q4_K_XL.gguf
 EOF
 ollama create qwen3.8-27b -f /tmp/Modelfile
 ollama run qwen3.8-27b   # first run loads it; Ctrl+D to exit the chat
@@ -275,7 +275,7 @@ other fully-offloaded models:
 ```bash
 cd llama-cpp-bin/llama-b10754
 LD_LIBRARY_PATH=. ./llama-server \
-  -m ../../models/gemma-4-E4B-it-Q4_K_M.gguf \
+  -m ../../../KB_BS_local-wiki-he/models/gemma-4-E4B-it-Q4_K_M.gguf \
   -ngl 999 -c 8192 \
   --host 127.0.0.1 --port 8081
 ```
@@ -286,19 +286,21 @@ llama.cpp's separate `mmproj-*.gguf` files.
 
 ## Strata
 
-Runs `.strata` packs in `models/`, e.g. Mistral's NemoChonk-Nano-95B-A7B
+Runs `.strata` packs in `../KB_BS_local-wiki-he/models/`, e.g. Mistral's NemoChonk-Nano-95B-A7B
 (47 GiB as *Ultra*). Experts that do not fit in VRAM run from RAM.
 
 One-time setup per pack, after installing Strata itself (this downloads the
 model's engine and tokenizer and writes a run config; it starts nothing):
 
 ```bash
-strata install --family nemochonk --model Ultra --gguf-dir "$PWD/models" \
+strata install --family nemochonk --model Ultra --gguf-dir "$PWD/../KB_BS_local-wiki-he/models" \
   --vision none --mtp off --context 32768 --gpu 1 --no-start --no-browser --yes
 ```
 
 The app finds that config in `~/.local/share/strata/install/` and starts
 `strata serve` from a temporary copy with its own context size, port and GPU.
+The config names the pack by its full path: after moving a pack, correct the path
+there or run `strata install` again.
 
 - **GPU choice:** Strata uses two cards only if *all* experts fit in their
   VRAM. By its own plan, on 2x 24 GB that is true for *Compact*

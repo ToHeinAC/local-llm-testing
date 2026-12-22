@@ -46,6 +46,7 @@ def render(
     placement: str,
     llama_binary: str,
     model_colors: dict[str, str],
+    chosen_strata: list[str] = (),
 ) -> None:
     _state()
     st.caption(
@@ -59,7 +60,8 @@ def render(
         ManagedModelSpec(name=Path(p).stem, kind="llamacpp", ref=p, ngl=ngl, ctx=ctx, placement=placement,
                          extra_args=["--jinja"])   # tool calling needs the model's own chat template
         for p in chosen_gguf
-    ] + [ManagedModelSpec(name=tag, kind="ollama", ref=tag, ctx=ctx, placement=placement) for tag in chosen_ollama]
+    ] + [ManagedModelSpec(name=tag, kind="ollama", ref=tag, ctx=ctx, placement=placement) for tag in chosen_ollama] + [
+        ManagedModelSpec(name=Path(p).stem, kind="strata", ref=p, ctx=ctx) for p in chosen_strata]
 
     budget_min = sum(c.time_budget_s for c in challenges) * settings.time_scale / 60
     if specs:
@@ -144,7 +146,8 @@ def _settings_form() -> tuple[ToolBenchSettings, list[Challenge], int]:
         reasoning = col5.selectbox(
             "Reasoning effort", REASONING_OPTIONS, index=REASONING_OPTIONS.index("low"), key="tb_reasoning",
             help="Sent as reasoning_effort on every request. 'off' sends none (the model's own default). "
-                 "Models that can't think get it dropped automatically.")
+                 "Models that can't think get it dropped automatically. NemoChonk (Strata) has no medium: "
+                 "medium runs as high, and 'off' also means its default, high.")
         ids = st.multiselect(
             "Challenges", options=[c.id for c in CHALLENGES], default=[c.id for c in CHALLENGES],
             format_func=lambda i: CHALLENGES_BY_ID[i].label, key="tb_challenges")

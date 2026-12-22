@@ -15,6 +15,7 @@ All commands below assume your shell is in `local-llm-testing/` (i.e. run
 |---|---|---|---|
 | llama.cpp `llama-server` | `http://localhost:8080/v1` | ignored (loads whatever `-m` points at) | `-ngl 999` |
 | Ollama | `http://localhost:11434/v1` | the `ollama list` tag, e.g. `qwen3.8-27b` | automatic |
+| Strata | started by the app on a free port | the pack's name | automatic (VRAM + RAM) |
 | vLLM | `http://localhost:8000/v1` | the `--served-model-name` / HF repo id | `--tensor-parallel-size N` |
 | LM Studio | `http://localhost:1234/v1` | the loaded model's id | automatic (GUI toggle) |
 
@@ -282,6 +283,30 @@ LD_LIBRARY_PATH=. ./llama-server \
 Bind as base URL `http://localhost:8081/v1` (model id can be anything).
 Keep vision/audio only if you need them — that requires Ollama's bundle, or
 llama.cpp's separate `mmproj-*.gguf` files.
+
+## Strata
+
+Runs `.strata` packs in `models/`, e.g. Mistral's NemoChonk-Nano-95B-A7B
+(47 GiB as *Ultra*). Experts that do not fit in VRAM run from RAM.
+
+One-time setup per pack, after installing Strata itself (this downloads the
+model's engine and tokenizer and writes a run config; it starts nothing):
+
+```bash
+strata install --family nemochonk --model Ultra --gguf-dir "$PWD/models" \
+  --vision none --mtp off --context 32768 --gpu 1 --no-start --no-browser --yes
+```
+
+The app finds that config in `~/.local/share/strata/install/` and starts
+`strata serve` from a temporary copy with its own context size, port and GPU.
+
+- **GPU choice:** Strata uses two cards only if *all* experts fit in their
+  VRAM. By its own plan, on 2x 24 GB that is true for *Compact*
+  (set it up with `--gpus 0,1`) but not for *Ultra*, which runs on one card
+  plus about 27 GiB of RAM. The app picks the card with the most free memory.
+- **Reasoning:** the model knows low, high and max. `medium` runs as high, and
+  sending nothing means high.
+- `strata launch --model-path <pack>` rejects the pack; use `strata install`.
 
 ## vLLM
 

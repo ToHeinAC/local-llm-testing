@@ -58,6 +58,12 @@ def test_missing_tools_leave_fields_empty(monkeypatch):
     assert hardware.backend_versions() == {"ollama": None}
 
 
+def test_backend_versions_include_strata_when_installed(monkeypatch):
+    out = {"strata": "strata 0.2.37 (build 0.1.89; python 3.12.15)"}
+    monkeypatch.setattr(hardware, "_run", lambda cmd, timeout=5: out.get(cmd[0].split("/")[-1], ""))
+    assert hardware.backend_versions()["strata"] == "0.2.37 (build 0.1.89)"
+
+
 def test_run_metadata_has_date_and_hardware():
     meta = hardware.run_metadata()
     assert meta["recorded_at"] and meta["recorded_at_utc"].endswith("+00:00")

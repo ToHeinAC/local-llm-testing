@@ -129,6 +129,11 @@ def backend_versions(llama_binary: Path | str | None = None) -> dict:
     versions = {}
     match = re.search(r"(\d+\.\d+[\w.\-]*)", _run(["ollama", "--version"]))
     versions["ollama"] = match.group(1) if match else None
+    for binary in ("strata", str(Path.home() / ".local/bin/strata")):
+        match = re.match(r"strata (\S+) \((build [^;)]+)", _run([binary, "--version"]))
+        if match:
+            versions["strata"] = f"{match.group(1)} ({match.group(2)})"
+            break
     if llama_binary:
         out = _run([str(llama_binary), "--version"], timeout=10)
         match = re.search(r"version:\s*(.+)", out)

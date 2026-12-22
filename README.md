@@ -28,7 +28,9 @@ In the sidebar:
    - **GGUF files** in `models/` — served with `llama-server` (the binary is
      found automatically under `llama-cpp-bin/`)
    - **Ollama models** — everything in `ollama list`
-   "Rescan" refreshes both lists.
+   - **Strata packs** — `.strata` files in `models/`, set up once as described
+     in [`bind-models.md`](bind-models.md#strata)
+   "Rescan" refreshes all lists.
 2. Set the prompt, duration-per-model, and (optionally) `-ngl`/`-c`/GPU
    placement for llama.cpp.
    Tick **Run until final answer** to ignore the duration and let each model

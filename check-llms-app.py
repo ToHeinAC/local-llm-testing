@@ -21,6 +21,7 @@ from llm_bench.servers import (
     find_llama_server,
     stop_all_servers,
 )
+from llm_bench.strata import discover_strata_packs, find_strata
 
 st.set_page_config(page_title="Check LLMs", layout="wide")
 
@@ -46,10 +47,11 @@ def _discover():
         [str(p) for p in discover_gguf_models(MODELS_DIR)],
         discover_ollama_models(),
         str(find_llama_server(LLAMA_BIN_ROOT) or ""),
+        [str(p) for p in discover_strata_packs(MODELS_DIR)],
     )
 
 
-gguf_paths, ollama_tags, llama_binary = _discover()
+gguf_paths, ollama_tags, llama_binary, strata_paths = _discover()
 
 with st.sidebar:
     st.header("Models to benchmark")
@@ -76,6 +78,16 @@ with st.sidebar:
     )
     if not ollama_tags:
         st.caption("Ollama daemon not reachable on :11434.")
+
+    chosen_strata = st.multiselect(
+        f"Strata packs in {MODELS_DIR}/",
+        options=strata_paths,
+        format_func=lambda p: f"{Path(p).name}  ({Path(p).stat().st_size / 1e9:.1f} GB)",
+        help="Served by `strata serve`. Strata places the model itself: experts that do not fit in VRAM "
+             "run from RAM, so GPU placement and -ngl do not apply.",
+    )
+    if strata_paths and not find_strata():
+        st.warning("Strata is not installed — .strata packs can't be served. See bind-models.md.")
 
     if st.button("Rescan"):
         _discover.clear()
@@ -134,6 +146,8 @@ specs = [
 ] + [
     ManagedModelSpec(name=tag, kind="ollama", ref=tag, ctx=int(ctx), placement=placement)
     for tag in chosen_ollama
+] + [
+    ManagedModelSpec(name=Path(p).stem, kind="strata", ref=p, ctx=int(ctx)) for p in chosen_strata
 ]
 for spec in specs:
     assign_color(st.session_state.model_colors, spec.name)
@@ -144,6 +158,7 @@ tab_throughput, tab_tools = st.tabs(["Throughput & GPU", "Tool calling"])
 with tab_tools:
     toolbench_tab.render(
         chosen_gguf, chosen_ollama, int(ngl), placement, llama_binary, st.session_state.model_colors,
+        chosen_strata,
     )
 
 with tab_throughput:

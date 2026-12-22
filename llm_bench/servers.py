@@ -337,8 +337,8 @@ class ManagedModelSpec:
     """A model the app starts and stops itself, so each is benchmarked alone
     with the whole GPU to itself."""
     name: str
-    kind: str            # "llamacpp" | "ollama"
-    ref: str             # gguf path (llamacpp) or ollama tag
+    kind: str            # "llamacpp" | "ollama" | "strata"
+    ref: str             # gguf path (llamacpp), ollama tag or .strata path
     ngl: int = 999
     ctx: int = 8192
     placement: str = "auto"   # "auto" | "single" | "split"; see placement.py
@@ -362,6 +362,27 @@ def _preserve_failed_log(log_path: Path | None) -> None:
     and leave no trace of why one GPU wasn't enough."""
     if log_path and Path(log_path).exists():
         Path(log_path).replace(Path(log_path).with_suffix(".pinned-failed.log"))
+
+
+@contextmanager
+def _strata_endpoint(spec: ManagedModelSpec, log_dir: Path | None, report: Callable[[str], None],
+                     on_placement: Callable[[Placement], None] | None):
+    from . import strata  # local: strata.py imports this module
+
+    binary = strata.find_strata()
+    if binary is None:
+        raise RuntimeError("Strata is not installed (see bind-models.md, section Strata)")
+    log_path = Path(log_dir) / f"{Path(spec.ref).stem}.strata.log" if log_dir else None
+    server = strata.StrataServer(binary=binary, pack=Path(spec.ref), port=free_port(), ctx=spec.ctx,
+                                 log_path=log_path)
+    try:
+        server.start()
+        report(server.placement_reason)
+        if on_placement:
+            on_placement(Placement(None, server.placement_reason))
+        yield server.base_url, Path(spec.ref).stem
+    finally:
+        server.stop()
 
 
 @contextmanager
@@ -453,5 +474,8 @@ def managed_endpoint(
             yield daemon.base_url, spec.ref
         finally:
             daemon.stop()
+    elif spec.kind == "strata":
+        with _strata_endpoint(spec, log_dir, report, on_placement) as endpoint:
+            yield endpoint
     else:
         raise ValueError(f"unknown backend kind: {spec.kind!r}")

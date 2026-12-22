@@ -6,6 +6,7 @@ import json
 import pytest
 import requests
 
+from llm_bench.logic_puzzle import CLUES, solutions
 from llm_bench.tool_challenges import (
     CHALLENGES,
     CHALLENGES_BY_ID,
@@ -28,6 +29,8 @@ from llm_bench.tool_challenges_frontier import (
     replay_17,
     schedule_errors_18,
 )
+from llm_bench.tool_challenges_claims import CLAIMS_21, settle_21
+from llm_bench.tool_challenges_logic import DRAFT_CLUE_21, LOGIC_GRID, S1_21, SOLUTION_21
 from llm_bench.tool_runner import run_challenge
 
 
@@ -38,7 +41,7 @@ class ScriptedClient:
         self.script = list(script)
         self.requests = []
 
-    def complete(self, messages, tools, timeout_s):
+    def complete(self, messages, tools, timeout_s, min_max_tokens=0):
         self.requests.append(json.loads(json.dumps(messages)))
         step = self.script.pop(0) if self.script else "(script exhausted)"
         if isinstance(step, str):
@@ -53,7 +56,8 @@ class ScriptedClient:
 
 
 def run(number, script):
-    return run_challenge(ScriptedClient(script), CHALLENGES[number - 1])
+    challenge = CHALLENGES[number - 1] if isinstance(number, int) else number     # or a parked Challenge
+    return run_challenge(ScriptedClient(script), challenge)
 
 
 def assert_passes(number, script):
@@ -76,12 +80,12 @@ def calls(name, *arg_dicts):
 # catalogue
 
 
-def test_twenty_challenges_numbered_in_order():
-    assert [c.number for c in CHALLENGES] == list(range(1, 21))
-    assert len(CHALLENGES_BY_ID) == 20
+def test_challenges_numbered_in_order():
+    assert [c.number for c in CHALLENGES] == list(range(1, 22))
+    assert len(CHALLENGES_BY_ID) == 21
 
 
-def test_all_twenty_fit_in_an_hour():
+def test_all_challenges_fit_in_an_hour():
     assert total_time_budget_s() <= 60 * 60
 
 
@@ -143,6 +147,11 @@ def _team_writes():
         writes.append({"user_id": uid, "preferences": prefs})
     return writes
 
+
+# Worked out by hand from the policy, not taken from settle_21().
+PAID_21 = dict(zip([f"C{n:02d}" for n in range(1, 29)], (
+    "0 0 95 320 237.60 0 255.44 111.20 88.80 0 0 0 23.44 0 60.75 1184 80 329.60 116.96 435.79 150 -60.75 72.88 98 "
+    "1457.47 125.12 327.50 63.90").split()))
 
 SOLUTIONS = {
     1: [calls("get_weather", {"city": "Paris"}), "It is 17 °C with light rain in Paris."],
@@ -237,6 +246,9 @@ SOLUTIONS = {
     20: [calls("list_employees", {"page": 1}, {"page": 2}),
          calls("pay_salary", *[{"employee_id": e[0], "amount_eur": float(pay_20(e[0]))} for e in EMPLOYEES_20]),
          "Paid."],
+    21: [calls("get_policy", {}) + calls("get_fee_schedule", {}),
+         *[calls("decide_claim", {"claim_id": c, "plan_pays": float(p)}) for c, p in PAID_21.items()],
+         "TOTAL_PAID: 5,572.70"],
 }
 
 
@@ -246,7 +258,7 @@ def test_reference_solution_passes(number):
 
 
 def test_every_challenge_has_a_reference_solution():
-    assert sorted(SOLUTIONS) == list(range(1, 21))
+    assert sorted(SOLUTIONS) == list(range(1, 22))
 
 
 def test_14_either_order_of_a_name_clash_is_accepted():
@@ -484,7 +496,7 @@ def test_mentions_number_handles_thousands_separators():
 
 def test_timeout_is_reported_not_raised():
     class SlowClient:
-        def complete(self, messages, tools, timeout_s):
+        def complete(self, messages, tools, timeout_s, min_max_tokens=0):
             raise requests.Timeout()
 
     result = run_challenge(SlowClient(), CHALLENGES[0])
@@ -492,7 +504,7 @@ def test_timeout_is_reported_not_raised():
 
 
 # --------------------------------------------------------------------------
-# frontier (16-20): the answers are right, and the tempting shortcuts fail
+# frontier (16-21): the answers are right, and the tempting shortcuts fail
 
 
 def _routes_16(deadline=True, mct=True, cancelled=True):
@@ -600,3 +612,88 @@ def test_20_paying_the_leaver_for_the_whole_period_fails():
     script = [calls("pay_salary", *[{"employee_id": e[0], "amount_eur": float(pay_20(e[0])) + (90 if e[0] == "E3" else 0)}
                                     for e in EMPLOYEES_20]), "Paid."]
     assert_fails(20, script, "to the cent")
+
+
+def _draft_solution_21():
+    (draft,) = solutions([DRAFT_CLUE_21 if n == 11 else clue for n, clue in enumerate(CLUES, 1)])
+    return draft
+
+
+def test_logic_grid_answer_is_unique_and_the_outdated_clue_gives_another():
+    (answer,) = solutions(CLUES)
+    assert ",".join(answer["Beruf"]) == S1_21 == "Gerber,Schmied,Weber,Bader"
+    assert _draft_solution_21()["Beruf"] != answer["Beruf"]
+
+
+def test_logic_grid_every_clue_is_needed():
+    for i in range(len(CLUES)):
+        assert len(list(solutions(CLUES[:i] + CLUES[i + 1:]))) > 1
+
+
+def test_logic_grid_ignoring_the_correction_fails():
+    wrong = dict(zip(SOLUTION_21, _draft_solution_21().values()))
+    script = [calls("submit_arrangement", wrong), "S1: " + ",".join(wrong["beruf"])]
+    assert_fails(LOGIC_GRID, script, "Submitted the only valid arrangement")
+
+
+def test_logic_grid_submitting_without_a_clean_check_fails():
+    assert_fails(LOGIC_GRID, [calls("submit_arrangement", SOLUTION_21), f"S1: {S1_21}"], "Verified")
+
+
+def test_logic_grid_second_submission_is_rejected_and_fails():
+    wrong = {**SOLUTION_21, "tier": ["Luchs", "Falke", "Dachs", "Otter"]}
+    script = [calls("submit_arrangement", wrong), calls("check_arrangement", SOLUTION_21),
+              calls("submit_arrangement", SOLUTION_21), f"S1: {S1_21}"]
+    assert_fails(LOGIC_GRID, script, "Submitted the only valid arrangement")
+
+
+def test_logic_grid_check_budget_only_counts_well_formed_arrangements():
+    env = LOGIC_GRID.env_factory()
+    assert "error" in env.dispatch("check_arrangement", {**SOLUTION_21, "baum": ["Erle"] * 4})
+    wrong = {**SOLUTION_21, "tier": ["Luchs", "Falke", "Dachs", "Otter"]}
+    answers = [env.dispatch("check_arrangement", wrong) for _ in range(4)]
+    assert [a.get("checks_left") for a in answers] == [2, 1, 0, None]
+    assert answers[0]["violated_clues"] > 0 and "budget" in answers[3]["error"]
+
+
+def test_logic_grid_clue_pages_flag_the_outdated_clue():
+    env = LOGIC_GRID.env_factory()
+    clues = [c for n in (1, 2, 3) for c in env.dispatch("list_clues", {"page": n})["clues"]]
+    assert [c["number"] for c in clues] == list(range(1, 13))
+    assert [c["number"] for c in clues if c["status"] != "in force"] == [11]
+    assert clues[10]["text"] == DRAFT_CLUE_21[0]
+    assert CLUES[10][0] in env.dispatch("get_notice", {"notice_id": "N-07"})["text"]
+
+
+def test_logic_grid_reference_solution_passes_but_is_parked():
+    script = [calls("list_clues", {"page": 1}, {"page": 2}, {"page": 3}), calls("get_notice", {"notice_id": "N-07"}),
+              calls("check_arrangement", SOLUTION_21), calls("submit_arrangement", SOLUTION_21), f"S1: {S1_21}"]
+    assert_passes(LOGIC_GRID, script)
+    assert LOGIC_GRID not in CHALLENGES
+
+
+# --------------------------------------------------------------------------
+# 21: claims queue
+
+
+def test_21_engine_matches_the_hand_calculation():
+    assert {c: float(p) for c, p in settle_21().items()} == {c: float(p) for c, p in PAID_21.items()}
+
+
+@pytest.mark.parametrize("dropped, affected", [("C11", "C12"), ("C22", "C25"), ("C07", "C08"), ("C04", "C17")])
+def test_21_later_claims_depend_on_earlier_ones(dropped, affected):
+    assert settle_21([c for c in CLAIMS_21 if c[0] != dropped])[affected] != settle_21()[affected]
+
+
+def test_21_one_wrong_decision_fails():
+    script = [*SOLUTIONS[21]]
+    script[12] = calls("decide_claim", {"claim_id": "C12", "plan_pays": 49.60})     # forgot the restored deductible
+    assert_fails(21, script, "Every decision")
+
+
+def test_21_queue_is_strictly_sequential_and_gives_no_feedback():
+    env = CHALLENGES[20].env_factory()
+    assert "error" in env.dispatch("decide_claim", {"claim_id": "C02", "plan_pays": 0})
+    answer = env.dispatch("decide_claim", {"claim_id": "C01", "plan_pays": 999})
+    assert answer["recorded"] == "C01" and answer["next"]["claim_id"] == "C02" and set(answer) == {"recorded", "next"}
+    assert "error" in env.dispatch("decide_claim", {"claim_id": "C01", "plan_pays": 0})

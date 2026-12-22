@@ -355,3 +355,38 @@ def test_config_pivot_counts_solved_per_cell():
     assert list(table.columns) == ["low", "high"]                              # effort order, not alphabetical
     both = config_pivot(runs, rows="model", columns="hardware")
     assert both.loc["gemma", "RTX 4090"] == "3/4 (2 runs)"                     # cell merges two reasoning levels
+
+
+def test_challenge_minimum_raises_max_tokens_but_never_lowers_it(monkeypatch):
+    sent = []
+
+    class Ok:
+        ok = True
+
+        def json(self):
+            return {"choices": [{"message": {"content": "done"}}]}
+
+    monkeypatch.setattr(tool_runner.requests, "post", lambda url, headers, json, timeout: sent.append(json) or Ok())
+    for limit in (4096, 32768):
+        client = ToolChatClient("http://x/v1", "m", ToolBenchSettings(max_tokens=limit))
+        for number in (3, 21):
+            tool_runner.run_challenge(client, CHALLENGES[number - 1])
+    assert [p["max_tokens"] for p in sent] == [4096, 16384, 32768, 32768]
+
+
+def test_suite_raises_context_only_when_a_challenge_needs_it(monkeypatch, tmp_path):
+    from llm_bench import servers
+    from llm_bench.servers import ManagedModelSpec
+
+    seen = []
+
+    def fake_endpoint(spec, **kwargs):
+        seen.append(spec.ctx)
+        raise RuntimeError("not started")
+
+    monkeypatch.setattr(servers, "managed_endpoint", fake_endpoint)
+    monkeypatch.setattr(tool_runner, "_gpu_mem_used_gb", lambda: {})
+    for challenges in ([CHALLENGES[2]], [CHALLENGES[2], CHALLENGES[20]]):
+        tool_runner.run_tool_suite([ManagedModelSpec(name="m", kind="llamacpp", ref="m.gguf", ctx=16384)],
+                                   challenges, results_dir=tmp_path)
+    assert seen == [16384, 32768]

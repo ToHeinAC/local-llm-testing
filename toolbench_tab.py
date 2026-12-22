@@ -50,7 +50,7 @@ def render(
 ) -> None:
     _state()
     st.caption(
-        "Twenty agentic tool-calling challenges, from trivial to beyond today's local models, each with mock tools and an "
+        "Twenty-one agentic tool-calling challenges, from trivial to beyond today's local models, each with mock tools and an "
         "automatic grader. Each model selected in the sidebar is started alone, runs all chosen challenges, "
         "then is shut down. Browse the challenges in the **Challenges** tab below."
     )
@@ -134,11 +134,11 @@ def _settings_form() -> tuple[ToolBenchSettings, list[Challenge], int]:
                  "sent too, so reruns are as repeatable as the backend allows.")
         max_tokens = col2.number_input(
             "Max tokens per request", 256, 32768, 4096, 256, key="tb_max_tokens",
-            help="Thinking + answer, per model request.")
+            help="Thinking + answer, per model request. A challenge can require more (#21: 16384).")
         ctx = col3.number_input(
             "Context size", 2048, 131072, 16384, 1024, key="tb_ctx",
             help="Tool schemas, results and the model's thinking all accumulate over a challenge; "
-                 "16k holds the longest ones.")
+                 "16k holds #1-20; selecting #21 raises it to 32k.")
         time_scale = col4.number_input(
             "Time budget ×", 0.25, 4.0, 1.0, 0.25, key="tb_scale",
             help=f"Scales every challenge's time budget (60-300 s, {total_time_budget_s() / 60:.1f} min for "
@@ -418,7 +418,8 @@ def _render_dashboard(runs: dict[str, ToolBenchRun], model_colors: dict[str, str
     with right:
         st.markdown("**Solved by difficulty band**")
         bands = {"1-4 (~2-5B)": range(1, 5), "5-8 (~20B)": range(5, 9), "9-12 (~35B)": range(9, 13),
-                 "13-15 (beyond)": range(13, 16), "16-20 (frontier)": range(16, 21)}
+                 "13-15 (beyond)": range(13, 16), "16-20 (frontier)": range(16, 21),
+                 "21 (100B+)": range(21, 22)}
         rows = []
         for name, run in runs.items():
             row = {"model": name}

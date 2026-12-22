@@ -109,8 +109,8 @@ says so. The exact env and the reason each variable is needed are in
 
 ## Tool-calling benchmark (the "Tool calling" tab)
 
-Twenty agentic tool-calling challenges, ordered from trivial to beyond today's
-local models, for the models ticked in the sidebar. They form a ladder in five bands:
+Twenty-one agentic tool-calling challenges, ordered from trivial to beyond today's
+local models, for the models ticked in the sidebar. They form a ladder in six bands:
 
 | Band | Meant to be solved by | Separates on |
 |---|---|---|
@@ -119,6 +119,7 @@ local models, for the models ticked in the sidebar. They form a ladder in five b
 | 9-12 | ~35B models such as `qwen4:35b-a3b` | pagination plus per-item work over 15-20 calls |
 | 13-15 | meant to beat 35B models | dependency-graph ordering, long exact-state file work, four-time-zone scheduling |
 | 16-20 | frontier: no model of ≤35B expected to pass | route optimisation, ledger replay, optimal scheduling, bisecting on a budget, payroll to the cent |
+| 21 | aimed at 100B+ models | 28 dependent decisions on running totals the model keeps itself, no feedback |
 
 The bands target `gemma4:e2b` → #1-4, `gpt-oss:20b` → #1-8 and
 `qwen4:35b-a3b` → #1-12. Small current models handle wording traps well
@@ -141,6 +142,23 @@ Still to do: re-run `gemma4:e2b` to confirm the new #6 fails, run
 `gpt-oss:20b` and `qwen4:35b-a3b` on a machine that can load them, tag the
 runs ★ important, and retune any challenge whose boundary is off. The
 **Run inspector** shows the exact step where each model breaks.
+
+**Calibration of #21 (2026-12-22, 2× RTX 4090, temperature 0.3, seeds 42-44,
+time budget ×3):**
+
+| Model | Reasoning | Solved | Wrong amounts per run |
+|---|---|---|---|
+| NemoChonk 95B-A7B | high | 2/2 | 0, 0 |
+| NemoChonk 95B-A7B | low | 1/3 | 2, 0, 2 |
+| `qwen4:35b-a3b` | medium | 0/3 | 10, 6, 9 |
+| `muse-glimmer-1.5:30b` | high | 0/3 | 9, 9, 9 |
+| `muse-glimmer-1.5:30b` | medium | 0/3 | 11, 8, 11 |
+| `inkling-2-mini:26b-a5b` | medium | 0/3 | 5, 3, 3 of the 18-19 claims decided before the token limit |
+
+`qwen4:35b-a3b` at high repeated its medium runs token for token (seeds 42 and
+43). NemoChonk and Muse Glimmer ran with a limit of 4096 tokens per request,
+which they never reached. No model above 95B has been tested, so "100B+" is the
+aim, not a measured boundary.
 
 Each challenge has a prompt, a set of tools (OpenAI function schemas), a
 deterministic in-memory mock behind those tools (no network), and a grader.
@@ -174,6 +192,7 @@ budget and step limit.
 | 18 | Optimal job-shop schedule | 10 jobs on 3 machines, maintenance window, rush deadline; greedy is 2 h off the optimum |
 | 19 | Bisect on a CI budget | 96 hashes newest-first, 9 CI runs, broken builds, an unrelated failing test |
 | 20 | Multi-currency payroll to the cent | 6 people, 4 currencies, overtime, Sunday rate, leave, a leaver |
+| 21 | Settle a claims queue to the cent | one claim at a time, deductible / out-of-pocket / dental totals, reversals, expired referrals, a rule change midway |
 
 The tab's **Challenges** view shows each one in full: prompts, tool schemas,
 the expected solution and its traps. The ideas come from published benchmarks:
@@ -247,7 +266,9 @@ copy the files to share results between machines.
 
 Requests are non-streamed and sent with `temperature` 0.3, `seed` 42,
 `reasoning_effort: "low"`, `parallel_tool_calls: true` and at most 4096
-tokens each. Context defaults to 16k. Only native tool calls count. A model
+tokens each. Context defaults to 16k. #21 raises these to at least 16384
+tokens per request (for #21 only) and 32k context (for the whole run, since
+the server is started once). Only native tool calls count. A model
 that writes a tool call as plain text is graded as making no call, and the
 inspector flags that step. For GGUF models the app starts `llama-server`
 with `--jinja`, because tool calling needs the model's own chat template.
@@ -303,7 +324,9 @@ forwarded/SSH connections on the same machine.
   `servers.py` (discovers models, starts/stops both backends' servers),
   `placement.py` (reads GGUF metadata and free VRAM to decide which GPU a
   model goes on), `tool_challenges.py` (challenges 1-15: tools, mocks,
-  graders), `tool_challenges_frontier.py` (16-20), `tool_runner.py` (agent loop, suite runner, session and per-model result files),
+  graders), `tool_challenges_frontier.py` (16-20),
+  `tool_challenges_claims.py` (21), `tool_challenges_logic.py` (a parked logic-grid challenge, not in the suite),
+  `logic_puzzle.py` (its puzzle, also a throughput preset), `tool_runner.py` (agent loop, suite runner, session and per-model result files),
   `tool_plots.py` (dashboard tables and figures)
 - `tests/` — unit tests for the above (`pytest -q`)
 - `bind-models.md` — backend details and troubleshooting

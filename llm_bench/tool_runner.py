@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
@@ -324,7 +324,7 @@ class ToolChatClient:
             self.headers["Authorization"] = f"Bearer {api_key}"
         self.send_reasoning = settings.reasoning_effort is not None
 
-    def complete(self, messages: list[dict], tools: list[dict], timeout_s: float) -> dict:
+    def complete(self, messages: list[dict], tools: list[dict], timeout_s: float, min_max_tokens: int = 0) -> dict:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -333,7 +333,7 @@ class ToolChatClient:
             "parallel_tool_calls": True,     # llama-server defaults to one call per turn
             "stream": False,
             "temperature": self.settings.temperature,
-            "max_tokens": self.settings.max_tokens,
+            "max_tokens": max(self.settings.max_tokens, min_max_tokens),
             "seed": self.settings.seed,
         }
         if self.send_reasoning:
@@ -396,6 +396,7 @@ def run_challenge(client: ToolChatClient, challenge: Challenge, time_scale: floa
 
     followups = list(challenge.followups)
     budget_s = challenge.time_budget_s * time_scale
+    limits = {"min_max_tokens": challenge.min_max_tokens} if challenge.min_max_tokens else {}
     phase, steps, tokens = 0, 0, 0
     status, error = "done", None
     start = time.monotonic()
@@ -411,7 +412,7 @@ def run_challenge(client: ToolChatClient, challenge: Challenge, time_scale: floa
         steps += 1
         t0 = time.monotonic()
         try:
-            data = client.complete(messages, challenge.tools, timeout_s=remaining)
+            data = client.complete(messages, challenge.tools, timeout_s=remaining, **limits)
         except requests.Timeout:
             status, error = "timeout", f"time budget of {budget_s:.0f} s used up during a request"
             break
@@ -528,6 +529,8 @@ def run_tool_suite(
     from .servers import managed_endpoint, ollama_unload_all
 
     settings = settings or ToolBenchSettings()
+    min_ctx = max((c.min_ctx for c in challenges), default=0)
+    specs = [replace(s, ctx=max(s.ctx, min_ctx)) for s in specs]
     if session is None:
         session = ToolBenchSession.new(settings=asdict(settings), challenge_ids=[c.id for c in challenges])
     if not session.metadata:

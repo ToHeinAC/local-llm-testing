@@ -1,4 +1,4 @@
-"""Twenty tool-calling challenges, ordered from trivial to beyond today's local models.
+"""Twenty-one tool-calling challenges, ordered from trivial to beyond today's local models.
 
 Every challenge is self-contained and deterministic: its tools are backed by a
 small in-memory mock (no network), and its grader inspects what the model
@@ -17,6 +17,9 @@ Difficulty bands, calibrated against local models:
   16-20  frontier (tool_challenges_frontier.py): meant to beat every model
          of 35B or fewer — route optimisation, ledger replay, optimal
          scheduling, bisecting on a CI budget, payroll to the cent
+  21     aimed at 100B+ (tool_challenges_claims.py): 28 dependent decisions
+         on running totals the model must keep itself, without feedback
+Parked, not in the suite: the logic grid in tool_challenges_logic.py.
 Measured on gemma4:e2b: wording traps (policies, prompt injection, nested
 objects, DST) do not stop a modern 2B model, and parallel calls make wide
 tasks short. What separates sizes is sequential depth (results that reveal
@@ -103,6 +106,8 @@ class Challenge:
     followups: list[str] = field(default_factory=list)
     time_budget_s: float = 60.0
     max_steps: int = 8               # model requests per run
+    min_max_tokens: int = 0          # raises the run's max tokens per request for this challenge only
+    min_ctx: int = 0                 # the server's context is raised to this when the challenge is selected
 
     @property
     def id(self) -> str:
@@ -1560,8 +1565,9 @@ C15 = Challenge(
 
 
 from .tool_challenges_frontier import FRONTIER  # noqa: E402  (needs the types above)
+from .tool_challenges_claims import C21  # noqa: E402
 
-CHALLENGES: list[Challenge] = [C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12, C13, C14, C15, *FRONTIER]
+CHALLENGES: list[Challenge] = [C01, C02, C03, C04, C05, C06, C07, C08, C09, C10, C11, C12, C13, C14, C15, *FRONTIER, C21]
 CHALLENGES_BY_ID: dict[str, Challenge] = {c.id: c for c in CHALLENGES}
 
 

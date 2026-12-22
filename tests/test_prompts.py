@@ -72,3 +72,12 @@ def test_hints_doc_covers_every_preset():
     doc = (Path(__file__).parent.parent / "docs" / "preset-hints.md").read_text()
     for label in PRESET_PROMPTS:
         assert f"## {label}" in doc
+
+
+def test_presets_include_logic_grid_puzzle_without_its_answer():
+    from llm_bench.logic_puzzle import CLUES
+
+    text = PRESET_PROMPTS["Logic: Kartografen-Gilde grid (DE)"]
+    assert all(f"{n}. {clue}" in text for n, (clue, _) in enumerate(CLUES, 1))
+    assert text.endswith("S1: <Beruf-Werte von Platz 1 bis 4>")
+    assert "Gerber,Schmied,Weber,Bader" not in text

@@ -29,6 +29,17 @@ models see no hints. Every preset label has a section here (checked by
 - Also acceptable: the Rabern & Rabern 2-question solution, which uses questions that True
   or False cannot answer. Only accept it if the model states that it changes the rules.
 
+## Logic: Kartografen-Gilde grid (DE)
+
+- Answer: `S1: Gerber,Schmied,Weber,Bader` (unique, checked by brute force).
+- Full arrangement, place 1 to 4: Tier Falke, Luchs, Dachs, Otter; Getränk Molke, Most, Met,
+  Sud; Baum Linde, Birke, Ulme, Erle.
+- Every one of the 12 clues is needed; dropping any one leaves several solutions.
+- The answer must end with exactly that line, without spaces around the commas.
+- Weak answers: treat "genau eine" as "mindestens eine", or stop at the first arrangement
+  without checking all 12 clues.
+- `llm_bench/tool_challenges_logic.py` holds a parked tool challenge on the same puzzle.
+
 ## Physics: bead on rotating hoop
 
 - With θ measured from the bottom: L = ½·m·R²·(θ̇² + ω²·sin²θ) + m·g·R·cosθ.

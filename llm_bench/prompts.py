@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .logic_puzzle import PUZZLE_PROMPT
+
 # Label -> prompt text. The first entry is the app's default.
 PRESET_PROMPTS: dict[str, str] = {
     "Story: lighthouse keeper": "Write a detailed short story about a lighthouse keeper.",
@@ -11,6 +13,7 @@ PRESET_PROMPTS: dict[str, str] = {
         "Three gods answer 'da'/'ja' truthfully, falsely or randomly. Design the minimum "
         "number of yes/no questions to identify them, and justify it."
     ),
+    "Logic: Kartografen-Gilde grid (DE)": PUZZLE_PROMPT,
     "Physics: bead on rotating hoop": (
         "A bead of mass m slides without friction on a circular wire hoop of radius R. "
         "The hoop rotates about its vertical diameter at constant angular velocity ω. "

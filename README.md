@@ -18,7 +18,7 @@ and/or have the Ollama daemon available.
 ## Launch the app
 
 ```bash
-uv run --no-project --with-requirements requirements-llm-bench.txt streamlit run check-llms-app.py
+systemd-inhibit --what=idle --who=streamlit-8765 --why="Streamlit app running" uv run --no-project --with-requirements requirements-llm-bench.txt streamlit run check-llms-app.py
 ```
 
 `.streamlit/config.toml` pins the port to `8765` (not Streamlit's default
